@@ -1,0 +1,41 @@
+{
+  "name": "ai-usage-monitor",
+  "version": "2.1.1",
+  "private": true,
+  "description": "Local AI usage, cost and performance monitor",
+  "author": "AI Usage Monitor",
+  "license": "MIT",
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "usage": "node core/cli.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build && vite build --mode english",
+    "desktop": "electron .",
+    "release:windows": "pwsh -NoProfile -File scripts/release.ps1"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@fontsource-variable/noto-sans-sc": "5.3.1",
+    "@js-temporal/polyfill": "0.5.1",
+    "echarts": "6.1.0",
+    "fzstd": "0.1.1",
+    "lucide-react": "1.84.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "resedit": "3.1.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

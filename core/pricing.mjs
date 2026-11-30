@@ -1,0 +1,334 @@
+import { randomUUID, createHash } from 'node:crypto';
+import { addDecimal, count, decimal, decimalText, identifier, isoTime, json } from './model.mjs';
+import { getSetting, putSetting, transaction } from './storage.mjs';
+import { currencyMinorUnits } from './currencies.mjs';
+
+const fields = ['input','cacheRead','cacheWrite','output'];
+const ruleModes = ['included','exclusive','surcharge','unrecorded'];
+const ruleScope = (r) => json([r.kind,r.provider,r.model,r.currency,r.tier,r.contextMin,r.contextMax,r.writeMode,r.cacheCondition]);
+const fromDate = n => new Date(n).toISOString();
+function date(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? '')) return isoTime(value);
+  const at=isoTime(value+'T00:00:00.000Z');
+  return at!=null&&fromDate(at).slice(0,10)===value?at:null;
+}
+const isoDay = str => typeof str === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(str) && date(str) != null && fromDate(date(str)).slice(0,10) === str;
+const safeLabel = (str, max) => typeof str === 'string' ? str.trim().slice(0,max) : '';
+
+export function validateRate(data) {
+  const provider = identifier(data?.provider), model = identifier(data?.model), tier = identifier(data?.tier);
+  const start = date(data?.start), end = data?.end ? date(data.end) : null;
+  const kind = data?.kind;
+  const currency = /^[A-Z]{3}$/.test(data?.currency ?? '') ? data.currency : null;
+  const writeMode = data?.writeMode ?? 'unrecorded';
+  const unit = [1000,1000000].includes(Number(data?.unit)) ? Number(data.unit) : null;
+  const source = safeLabel(data?.source,300);
+  const min = data?.contextMin == null || data.contextMin === '' ? null : count(data.contextMin);
+  const max = data?.contextMax == null || data.contextMax === '' ? null : count(data.contextMax);
+  if (!provider || !model || !currency || !['historical','reference'].includes(kind) || start == null ||
+      (data?.end && (end == null || end <= start)) || !ruleModes.includes(writeMode) || !unit || !source ||
+      !isoDay(data?.verified) || (data?.contextMin && min == null) || (data?.contextMax && max == null) ||
+      (min != null && max != null && min >= max)) throw new Error('invalid_rate');
+  const prices = {};
+  for (const key of fields) {
+    const raw = data[key] === '' || data[key] == null ? null : decimal(data[key]);
+    if (data[key] != null && data[key] !== '' && !raw) throw new Error('invalid_rate');
+    prices[key] = raw ? decimalText(raw) : null;
+  }
+  if ((prices.input == null || prices.output == null) && !data.disabled) throw new Error('invalid_rate');
+  const cacheCondition = safeLabel(data.cacheCondition,120) || null;
+  return { kind, provider, model, currency, tier, start:fromDate(start), end:end == null ? null : fromDate(end),
+    source, verified:data.verified, unit, writeMode, cacheCondition,
+    contextMin:min?.toString() ?? null, contextMax:max?.toString() ?? null, ...prices, disabled:data.disabled === true };
+}
+
+export function rates(db) {
+  return db.prepare('SELECT id,created,data FROM rates ORDER BY start DESC,created DESC,id').all()
+    .map(({id,created,data})=>({id,created,...JSON.parse(data)}));
+}
+const rateKey = row => json([ruleScope(row),row.start]);
+const content = ({id,created,...data}) => json(data);
+const matchKey = row => json([row.kind,row.provider.toLowerCase(),row.model,row.currency,row.tier?.toLowerCase()??null,row.writeMode,row.cacheCondition]);
+const overlaps = (a,b) => {
+  const aStart=date(a.start), bStart=date(b.start);
+  const aEnd=a.end?date(a.end):Infinity, bEnd=b.end?date(b.end):Infinity;
+  return aStart<bEnd && bStart<aEnd &&
+    (a.contextMax==null || b.contextMin==null || BigInt(b.contextMin)<BigInt(a.contextMax)) &&
+    (b.contextMax==null || a.contextMin==null || BigInt(a.contextMin)<BigInt(b.contextMax));
+};
+
+export function previewRates(db, input) {
+  if (!Array.isArray(input) || !input.length || input.length > 10000) throw new Error('invalid_rate_import');
+  const existing = new Map();
+  for (const rule of rates(db)) if (!existing.has(rateKey(rule))) existing.set(rateKey(rule),rule);
+  const preview = { added:[], changed:[], unchanged:[] };
+  const seen = new Set();
+  for (const raw of input) {
+    const rule = validateRate(raw);
+    const key = rateKey(rule);
+    if (seen.has(key)) throw new Error('ambiguous_rate_import');
+    seen.add(key);
+    const old = existing.get(key);
+    if (!old) preview.added.push(rule);
+    else if (content(old) === content(rule)) preview.unchanged.push(rule);
+    else preview.changed.push({ before:old, after:rule });
+    existing.set(key,rule);
+  }
+  const combinations=new Map();
+  for(const rule of existing.values()) {
+    if(rule.disabled)continue;
+    const key=matchKey(rule);
+    const previous=combinations.get(key)??[];
+    if(previous.some(prior=>(prior.contextMin!==rule.contextMin||prior.contextMax!==rule.contextMax) && overlaps(prior,rule))) {
+      throw new Error('overlapping_rate_context');
+    }
+    previous.push(rule);
+    combinations.set(key,previous);
+  }
+  const fingerprint = createHash('sha256').update(json(preview)).digest('hex');
+  return { ...preview, fingerprint };
+}
+
+function appendRates(db,preview) {
+  const insert = db.prepare('INSERT INTO rates VALUES (?,?,?,?,?,?,?)');
+  let created=Math.max(Date.now(),(db.prepare('SELECT max(created) AS n FROM rates').get().n??0)+1);
+  for (const row of [...preview.added,...preview.changed.map(pair=>pair.after)])
+    insert.run(randomUUID(),row.provider,row.model,row.kind,date(row.start),json(row),created++);
+  return {added:preview.added.length,changed:preview.changed.length,unchanged:preview.unchanged.length};
+}
+
+export function saveRates(db, input, reviewed) {
+  return transaction(db,() => {
+    const preview = previewRates(db,input);
+    if (reviewed != null && reviewed !== preview.fingerprint) throw new Error('price_preview_changed');
+    return appendRates(db,preview);
+  });
+}
+
+export function previewOfficialPrices(db, results, at) {
+  const start=fromDate(at), verified=start.slice(0,10);
+  const sources=results.map(({rates:_,...source})=>source);
+  const lookups=new Map(results.flatMap(source=>source.rates).map(fact=>{
+    const rule=validateRate({...fact,kind:'reference',start,verified});
+    return [ruleScope(rule),rule];
+  }));
+  const current=new Map();
+  for (const old of rates(db)) {
+    if (old.kind!=='reference' || old.start>start || (old.end && old.end<=start)) continue;
+    const key=ruleScope(old);
+    if (!current.has(key)) current.set(key,old);
+  }
+  const changed=[], unmatched=[], unchanged=[];
+  for (const [key,old] of current) {
+    if (old.disabled) continue;
+    const fresh=lookups.get(key);
+    if (!fresh || fresh.unit!==old.unit) {
+      unmatched.push({provider:old.provider,model:old.model,tier:old.tier,currency:old.currency,unit:old.unit,
+        contextMin:old.contextMin,contextMax:old.contextMax,writeMode:old.writeMode,cacheCondition:old.cacheCondition});
+      continue;
+    }
+    if (fields.every(field=>fresh[field]===old[field])) unchanged.push(old);
+    else changed.push({before:old,after:{...fresh,end:old.end}});
+  }
+  const fingerprint=createHash('sha256').update(json(changed)).digest('hex');
+  return {sources,changed,unchanged:unchanged.length,unmatched,fingerprint};
+}
+
+export function saveOfficialPrices(db, results, at, fingerprint) {
+  return transaction(db,()=>{
+    // Re-read current versions under the same write reservation used to append new versions.
+    const checked=previewOfficialPrices(db,results,Date.now());
+    const original=previewOfficialPrices(db,results,at);
+    if (original.fingerprint!==fingerprint || json(checked.changed.map(pair=>pair.before))!==json(original.changed.map(pair=>pair.before)))
+      throw new Error('price_preview_changed');
+    const updates=original.changed.map(pair=>pair.after);
+    if (!updates.length) return {added:0,changed:0,unchanged:original.unchanged};
+    return {...appendRates(db,previewRates(db,updates)),unchanged:original.unchanged};
+  });
+}
+
+const checked = '2026-11-29';
+const official = [
+  ['gpt-6.2-astra','8','40','0.4','16','60','0.8'],
+  ['gpt-6.2-sol','2','10','0.1','4','15','0.2'],
+  ['gpt-6-astra','10','50','1','20','75','2'],
+  ['gpt-6.1-sol','2','10','0.1','4','15','0.2'],
+  ['gpt-6.1-terra','1','5','0.05','2','7.5','0.1'],
+  ['gpt-6-luna','0.1','0.5','0.01','0.2','0.75','0.02'],
+];
+export function seedRates(db) {
+  if (getSetting(db,'officialPricing20261129',false)) return;
+  const common={currency:'USD',unit:1000000,kind:'reference',start:checked+'T00:00:00+08:00',verified:checked,writeMode:'unrecorded'};
+  const openai=official.flatMap(([model,input,output,cacheRead,longInput,longOutput,longRead])=>{
+    const base={...common,provider:'openai',model,tier:'standard',source:'https://developers.openai.com/api/docs/models/'+model};
+    return [
+      {...base,input,output,cacheRead,contextMax:'272001'},
+      {...base,input:longInput,output:longOutput,cacheRead:longRead,contextMin:'272001'},
+    ];
+  });
+  const deepseek=[
+    ['deepseek-flash','peak','0.3','1.2','0.006'],['deepseek-flash','off-peak','0.15','0.6','0.003'],
+    ['deepseek-v4-pro','peak','1.32','3.96','0.044'],['deepseek-v4-pro','off-peak','0.66','1.98','0.022'],
+  ].map(([model,tier,input,output,cacheRead])=>({...common,provider:'deepseek-official',model,tier,input,output,cacheRead,
+    source:'https://api-docs.deepseek.com/quick_start/pricing/'}));
+  saveRates(db,[...openai,...deepseek]);
+  putSetting(db,'officialPricing20261129',true);
+}
+
+export function exportRates(db) {
+  const history=rates(db);
+  const keys=new Set();
+  const current=history.filter(row=>{
+    const key=rateKey(row);
+    if(keys.has(key)) return false;
+    keys.add(key);
+    return true;
+  });
+  return {schema:'ai-usage-monitor-rates-v2',rules:current,history};
+}
+
+function compile(row) {
+  return { ...row, since:date(row.start), until:row.end ? date(row.end) : null,
+    amounts:Object.fromEntries(fields.map(field => [field,decimal(row[field])])),
+    min:count(row.contextMin), max:count(row.contextMax) };
+}
+
+export function priceIndex(db) {
+  const mapping = new Map();
+  const versions = new Set();
+  for (const row of rates(db)) {
+    const key = rateKey(row);
+    if (versions.has(key)) continue;
+    versions.add(key);
+    const lookup = json([row.kind,row.provider.toLowerCase(),row.model]);
+    const group = mapping.get(lookup) ?? [];
+    group.push(compile(row));
+    mapping.set(lookup,group);
+  }
+  return mapping;
+}
+
+export function valueTokens(rule, tokens) {
+  const {input,output,cacheRead,cacheWrite} = tokens;
+  if (input == null || output == null || cacheRead == null || input < cacheRead ||
+      (rule.writeMode !== 'unrecorded' && cacheWrite == null) ||
+      (rule.writeMode === 'unrecorded' && cacheWrite != null && cacheWrite > 0n) ||
+      (rule.cacheCondition && cacheWrite > 0n && tokens.cacheCondition !== rule.cacheCondition)) return null;
+  const write = cacheWrite ?? 0n;
+  const exclusive = rule.writeMode === 'exclusive' || rule.writeMode === 'included';
+  const fresh = input-cacheRead-(exclusive ? write : 0n);
+  if (fresh < 0n) return null;
+  const counts = {input:fresh,output,cacheRead,cacheWrite:rule.writeMode === 'included' ? 0n : write};
+  const divisor = rule.unit === 1000000 ? 6 : 3;
+  let total = [0n,0];
+  const breakdown = {};
+  for (const [key,number] of Object.entries(counts)) {
+    const amount = rule.amounts[key];
+    if (number && !amount) return null;
+    const portion = !number ? [0n,0] : [number*amount[0],amount[1]+divisor];
+    breakdown[key] = decimalText(portion);
+    total = addDecimal(total,portion);
+  }
+  const inputPrice = rule.amounts.input;
+  const withoutCache = inputPrice ? addDecimal([input*inputPrice[0],inputPrice[1]+divisor],
+    [output*(rule.amounts.output?.[0] ?? 0n),(rule.amounts.output?.[1] ?? 0)+divisor]) : null;
+  const savings = withoutCache ? addDecimal(withoutCache,[-total[0],total[1]]) : null;
+  return { rateId:rule.id, amount:decimalText(total), currency:rule.currency, breakdown,
+    savings:savings ? decimalText(savings) : null };
+}
+
+export function estimates(index,row,kind,selection) {
+  if (!row.provider || !row.model || row.grain === 'session_total' || (kind === 'historical' && row.at == null)) return [];
+  const set = index.get(json([kind,row.provider.toLowerCase(),row.model])) ?? [];
+  const at = kind === 'historical' ? Number(row.at) : selection ?? Date.now();
+  const currencies = new Map();
+  const blocking = new Map();
+  for (const rule of set) {
+    if (at < rule.since || (rule.until != null && at >= rule.until)) continue;
+    if (rule.tier && rule.tier.toLowerCase() !== (kind === 'reference' ? 'standard' : row.tier?.toLowerCase())) continue;
+    if ((rule.min != null || rule.max != null) && (row.grain!=='request' || row.input == null ||
+      (rule.min != null && row.input < rule.min) || (rule.max != null && row.input >= rule.max))) continue;
+    const scope = ruleScope(rule);
+    if (blocking.has(scope)) continue;
+    blocking.set(scope,true);
+    if (!rule.disabled) {
+      const value=valueTokens(rule,{
+        input:row.input,output:row.output,cacheRead:row.cache_read,cacheWrite:row.cache_write,
+      });
+      if(value) {
+        const candidates = currencies.get(rule.currency) ?? [];
+        candidates.push({value,priority:rule.tier?1:0});
+        currencies.set(rule.currency,candidates);
+      }
+    }
+  }
+  return [...currencies.values()].flatMap(rows=>{
+    const priority=Math.max(...rows.map(row=>row.priority));
+    const choices=rows.filter(row=>row.priority===priority);
+    return choices.length===1?[choices[0].value]:[];
+  });
+}
+
+export function calculate(db,{id,input,output,cacheRead,cacheWrite,cacheCondition,budget}) {
+  const row = rates(db).find(row=>row.id===id);
+  if (!row || row.disabled) throw new Error('price_missing');
+  const tokens = { input:count(input),output:count(output),cacheRead:count(cacheRead),cacheWrite:count(cacheWrite),cacheCondition };
+  const compiled = compile(row);
+  if ((compiled.min != null && tokens.input < compiled.min) || (compiled.max != null && tokens.input >= compiled.max)) {
+    throw new Error('context_outside_rate');
+  }
+  const estimate = valueTokens(compiled,tokens);
+  if (!estimate) throw new Error('insufficient_pricing_fields');
+  const money = decimal(budget), cost = decimal(estimate.amount);
+  const packageCount = money && cost[0] > 0n
+    ? money[0] * 10n**BigInt(cost[1]) / (cost[0] * 10n**BigInt(money[1])) : null;
+  const packageTokens = packageCount != null ? (tokens.input+tokens.output)*packageCount : null;
+  return {...estimate, packages:packageCount?.toString() ?? null, budgetTokens:packageTokens?.toString() ?? null};
+}
+
+function paymentValues(data,previous) {
+  const start = date(data.start), end = date(data.end);
+  const amount = decimal(data.amount), label = safeLabel(data.label,80);
+  const currency=data.currency;
+  const original=previous?.currency===currency && previous.amount===data.amount;
+  if (start == null || end == null || end <= start || !amount || !label ||
+      (!original && !Object.hasOwn(currencyMinorUnits,currency))) throw new Error('invalid_payment');
+  const value=decimalText(amount);
+  const digits=currencyMinorUnits[currency];
+  if (!original && digits!=null && (value.split('.')[1]?.length??0)>digits) throw new Error('invalid_payment_precision');
+  return [start,end,currency,value,label];
+}
+
+export function addPayment(db,data) {
+  const id = randomUUID();
+  db.prepare('INSERT INTO payments VALUES (?,?,?,?,?,?)').run(id,...paymentValues(data));
+  return id;
+}
+
+function confirmedPayment(db,expected) {
+  const row=db.prepare('SELECT id,start,end,currency,amount,label FROM payments WHERE id=?').get(expected?.id??null);
+  if (!row || ['id','start','end','currency','amount','label'].some(key=>row[key]!==expected[key])) {
+    throw new Error('payment_changed');
+  }
+  return row;
+}
+
+export function editPayment(db,{expected,payment}) {
+  return transaction(db,()=>{
+    const previous=confirmedPayment(db,expected);
+    db.prepare('UPDATE payments SET start=?,end=?,currency=?,amount=?,label=? WHERE id=?').run(...paymentValues(payment,previous),previous.id);
+    return previous.id;
+  });
+}
+
+export function removePayment(db,{expected}) {
+  return transaction(db,()=>{
+    const row=confirmedPayment(db,expected);
+    db.prepare('DELETE FROM payments WHERE id=?').run(row.id);
+    return row.id;
+  });
+}
+
+export function usdEstimates(index,row,kind,selection) {
+  return estimates(index,row,kind,selection).filter(rule=>rule.currency==='USD');
+}

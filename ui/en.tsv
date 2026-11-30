@@ -1,0 +1,717 @@
+请求|Request
+轮次|Turn
+会话差值|Session delta
+会话总量|Session total
+成功|Succeeded
+失败|Failed
+中断|Interrupted
+未知|Unknown
+可用|Available
+部分可用|Partially available
+等待扫描|Awaiting scan
+已停用|Disabled
+未发现文件|No files found
+暂时占用|Busy
+无权限|Access denied
+格式不支持|Unsupported format
+已取消|Canceled
+发生错误|Error
+已完成|Complete
+进行中|In progress
+来源报告费用|Source-reported cost
+历史费率估算|Historical estimate
+参考 API 等价值|API-equivalent estimate
+参考缓存费用差额|Reference cache savings
+历史缓存费用差额|Historical cache savings
+源记录|Reported
+派生|Derived
+估算|Estimated
+无效|Invalid
+输入 Token|Input tokens
+输出 Token|Output tokens
+缓存读取|Cache reads
+缓存写入|Cache writes
+推理输出|Reasoning output
+来源总量|Reported total
+总 Token|Total tokens
+未记录|Unavailable
+检查自定义日期的起止范围|Check the start and end dates.
+请输入有效的 IANA 时区|Enter a valid IANA time zone.
+检查费率字段、生效日期、价格出处和核验日期|Check the rates, effective dates, source and verification date.
+导入文件包含重复费率条件|The file has duplicate rate conditions.
+同一模型、档位与有效期内的上下文区间相交|Input context ranges overlap for the same model, tier and effective period.
+无法识别费率 JSON 文件|The rate JSON file could not be read.
+费率已变化，请重新预览|Rates have changed. Preview the update again.
+当前组合缺少适用价格或用量字段|This combination is missing a rate or usage field.
+组合同该费率的上下文区间不匹配|The input size is outside this rate's context range.
+目标文件已存在，请选择新文件名|A file with that name already exists. Choose another name.
+本地数据库工作进程无法启动|The local database worker could not start.
+备份校验失败|Backup verification failed.
+所选文件不是应用数据库|The selected file is not an application database.
+数据已更新，请重新预览删除范围|Data has changed. Preview the deletion again.
+扫描进行中。请等待当前扫描结束或在设置中取消扫描|Wait for the current scan to finish or cancel it in Settings.
+正在检查官方价格|Checking official prices
+无法打开选定语言的界面|The selected interface language could not be loaded.
+别名须包含 1 至 80 个字符|Enter a name with 1–80 characters.
+请检查订阅周期、币种、金额与名称|Check the subscription period, currency, amount and name.
+金额的小数位超过该币种的 ISO 4217 精度|The amount has more decimal places than this currency allows under ISO 4217.
+该笔支付已更新或删除，请刷新后重新确认|This payment was edited or deleted. Refresh and confirm again.
+操作失败 ·|Operation failed ·
+操作失败|Operation failed
+当前筛选范围内没有可绘制的记录|No chart data matches the current filters
+{0} 条有总量|{0} records with a known total
+总量未记录|Total unavailable
+含已归属的缓存输入|Includes accounted cache reads
+含已归属的推理输出|Includes accounted reasoning output
+{0} 条命中率样本|{0} cache hit rate samples
+加权命中率|Weighted hit rate
+按样本总输入加权|Weighted by input tokens
+当前范围没有记录|No records in this range
+名称|Name
+输入|Input
+输出|Output
+命中率|Hit rate
+交互图表|Interactive chart
+加权命中率 %|Weighted hit rate %
+请求级记录|Request-level records
+总览|Overview
+全局用量与采集状态|Usage and collection status
+用量分析|Usage
+时间趋势与来源对比|Usage over time and by source
+模型分析|Models
+完整模型、服务商与家族|Models, providers and families
+缓存分析|Cache
+缓存读写与覆盖|Cache reads, writes and coverage
+性能分析|Performance
+延迟、耗时与吞吐|Latency, duration and throughput
+项目与会话|Projects and sessions
+按项目追踪会话消耗|Track session usage by project
+请求日志|Request log
+用量记录与来源依据|Usage records and source evidence
+成本分析|Costs
+用量估值与订阅支付|Usage estimates and subscription payments
+模型定价|Model pricing
+本地费率与预算计算|Local rates and budget calculator
+设置|Settings
+数据源与历史管理|Manage data sources and history
+今日|Today
+昨日|Yesterday
+7 天|7 days
+30 天|30 days
+90 天|90 days
+全部|All
+自定义|Custom
+分钟|Minutes
+小时|Hours
+日|Day
+周|Week
+月|Month
+年|Year
+全局筛选|Global filters
+数据源|Data source
+全部 Harness|All harnesses
+模型|Model
+全部模型|All models
+已选|Selected
+个模型|models
+项目|Project
+全部项目|All projects
+未知归属|Unassigned
+记录状态|Record status
+全部状态|All statuses
+记录粒度|Record level
+全部记录粒度|All record levels
+日期范围|Date range
+统计粒度|Interval
+时间粒度|Time interval
+自定义粒度数值|Custom interval size
+自定义粒度单位|Custom interval unit
+会话|Session
+缓存条件|Cache condition
+搜索条件|Search
+时段|Time of day
+缺口|Coverage gap
+清除筛选|Clear filters
+全部已入库时间与未分配历史|All recorded dates and unallocated history
+{0} 至 {1}（不含）|{0} to {1} (exclusive)
+开始|Start
+开始日期|Start date
+截止（全天）|End (inclusive)
+截止日期|End date
+应用日期|Apply dates
+来源响应级用量记录|Source response-level usage
+来源轮次用量|Source turn-level usage
+累计快照差值|Cumulative snapshot delta
+未分配的首次累计基线|Unallocated initial baseline
+会话消息用量|Session message usage
+累计观测区间|Cumulative observation interval
+结算用量|Reported settlement usage
+结算中最后一条流式用量|Last streaming usage in settlement
+来源时间戳|Source timestamp
+会话历史区间|Session history interval
+生成元数据|Generation metadata
+步骤元数据|Step metadata
+记录详情|Record details
+关闭详情|Close details
+记录 ID|Record ID
+状态与粒度|Status and record level
+发生时间|Timestamp
+时间依据|Time evidence
+完整模型 ID|Full model ID
+未知模型|Unknown model
+服务商|Provider
+服务档位 / 推理强度|Service tier / reasoning effort
+耗时|Duration
+Token 与字段状态|Tokens and field status
+计费依据|Pricing basis
+费率|Rate
+未定价|Unpriced
+未缓存输入|Uncached input
+来源|Source
+格式|Format
+Harness 版本|Harness version
+记账依据|Usage basis
+脱敏定位|Redacted source location
+复制记录 ID|Copy record ID
+导出此记录|Export this record
+查看会话|View session
+采集|Collection
+备份|Backup
+恢复|Restore
+导出|Export
+保存费率与刷新估值|Save rates and refresh estimates
+历史删除|Delete history
+来源诊断|Source diagnostics
+保存订阅|Save subscription
+更新订阅|Update subscription
+删除订阅|Delete subscription
+保存别名|Save alias
+历史重解析|Reprocess history
+费率重算|Recalculate costs
+Codex 计时回填|Codex timing backfill
+读取官方价格|Fetch official prices
+保存官方参考费率|Save official reference rates
+请使用 Windows 桌面应用启动。|Open the Windows desktop application.
+进行中…|in progress…
+本地用量分析|Local usage analytics
+页面导航|Page navigation
+采集状态|Collection status
+未配置|Not configured
+本地统计 · 只读采集|Local analytics · Read-only collection
+导航|Navigation
+独立数据库 · 测试数据|Isolated database · Test data
+自动刷新 · {0} 秒|Auto-refresh · {0} seconds
+自动刷新已关闭|Auto-refresh off
+最近采集|Last scan
+启动失败|Startup failed
+正在打开自有数据库|Opening the local database
+‹ 返回|‹ Back to
+查询失败|Query failed
+重试|Retry
+查询加载中|Loading results
+当前范围没有用量记录。|No usage records in this date range.
+查看全部历史|View all history
+查看数据源|View data sources
+部分记录缺少时间、模型、服务商或总量 ·|Some records are missing a timestamp, model, provider or total ·
+条|records
+离线采集|Offline collection
+取消中|Canceling
+{0} / {1} 个文件|{0} / {1} files
+处理中|Working
+最近用量|Latest usage
+关闭提示|Dismiss notification
+界面语言|Interface language
+无独立写入桶|No separate cache-write category
+独立缓存写入桶|Separate cache-write category
+额外写入费|Cache-write surcharge
+写入已包含且无独立收费|Cache writes included at no extra charge
+搜索费率|Search rates
+搜索完整模型 ID|Search by full model ID
+费率服务商|Rate provider
+全部服务商|All providers
+历史费率|Historical rates
+参考价格|Reference prices
+正在处理…|Working…
+检查官方价格更新|Check official prices
+导入本地文件|Import local file
+导出费率|Export rates
+新增费率|Add a rate
+官方价格更新预览|Official price preview
+关闭预览|Close preview
+确认保存为新版本|Save as new version
+费率变化|Changed
+· 相同|· Unchanged
+· 保留原价（无可靠匹配）|· Current rate kept (no reliable match)
+查询只读取 OpenAI 和 DeepSeek 的公开定价页面。确认后追加本地参考费率版本，保留历史费率。|The check reads public OpenAI and DeepSeek pricing pages. Saving adds a reference version and keeps rate history.
+服务商 / 模型|Provider / model
+档位 / 输入上下文 / 缓存写入条件|Tier / input context / cache-write condition
+新版本生效时间|New version effective time
+缓存命中|Cache hit
+（USD / 百万）| (USD / million)
+官方来源与匹配范围|Official sources and match scope
+已识别|Matched
+查询失败，保留原价|Request failed. Current rate kept.
+页面费率无法可靠解析，保留原价|Could not read rates reliably. Current rate kept.
+档位缺失|Tier unavailable
+费率导入预览|Rate import preview
+取消|Cancel
+确认导入|Confirm import
+新增|New
+· 更新|· Updated
+生效起点|Effective from
+输入价|Input price
+缓存读价|Cache-read price
+缓存写价|Cache-write price
+输出价|Output price
+模型费率列表|Model rates
+生效日期|Effective date
+缓存读|Reads
+缓存写|Writes
+输入上下文|Input context
+币种|Currency
+版本|Version
+参考|Reference
+历史|Historical
+没有匹配的费率或已记录模型|No matching rates or observed models
+正在读取费率…|Loading rates…
+费率编辑|Edit rate
+生效日期或含时区时间|Start date or timestamp with time zone
+截止日期或含时区时间|End date or timestamp with time zone
+服务档位|Service tier
+计价单位|Pricing unit
+每百万 Token|Per million tokens
+每千 Token|Per thousand tokens
+计费拆分|Billing breakdown
+缓存读取价|Cache-read price
+缓存写入价|Cache-write price
+上下文起点（含）|Minimum context (inclusive)
+上下文上限（不含）|Maximum context (exclusive)
+核验日期|Verified on
+价格出处|Price source
+停用此费率|Disable this rate
+保存版本|Save version
+API 参考与预算计算器|API price and budget calculator
+适用费率版本|Rate version
+选择本地费率|Choose a local rate
+通用|General
+总输入|Total input
+总输出|Total output
+预算（可选）|Budget (optional)
+计算费用|Calculate cost
+单次组合估值|Estimated cost per request
+按相同组合可用预算|Requests and tokens within budget
+{0} 组 / {1} Token|{0} requests / {1} tokens
+费率版本记录|Rate history
+保存时间|Saved at
+状态|Status
+已保存|Saved
+选择一条费率以查看版本记录|Select a rate to view its version history
+未发现候选文件|No candidate files
+文件未变化|File unchanged
+文件末尾待补齐|File tail is incomplete
+未识别的文件|Unrecognized file
+记录已存在或已删除|Record already present or deleted
+非助手或压缩消息|Other message type
+助手或压缩消息缺少用量|Assistant or compaction message has no usage
+消息 JSON 无效|Invalid message JSON
+用量为空或无效|Missing or invalid usage
+继承的消息|Inherited message
+无法确认分叉边界|Unknown fork boundary
+旧版消息格式无效|Invalid legacy message
+非结算事件|Event has no settlement
+结算缺少用量|Missing settled usage
+来源暂无可入账事件|No billable events in source
+结算事件缺少数据|Settlement event has no data
+继承的结算事件|Inherited settlement event
+结算计数器缺失|Missing settlement counters
+会话头缺失|Missing session header
+事件格式无效|Invalid event format
+会话版本不支持|Unsupported session version
+结算序号缺失|Missing settlement sequence
+生成记录缺少计数|Generation counters are missing
+Protobuf 无法解析|Could not parse Protobuf
+可能为镜像且缺少身份|Potential duplicate without a matching ID
+JSONL 行无效|Invalid JSONL line
+已发现文件|Files found
+已扫描文件|Files scanned
+新入库|New records
+重复记录|Duplicates
+跳过|Skipped
+延后读取|Deferred records
+口径问题|Accounting issues
+源读取错误|Read errors
+数据源与扫描|Sources and scanning
+数据诊断|Diagnostics
+备份与恢复|Backup and restore
+导入与导出|Import and export
+显示与隐私|Display and privacy
+界面主题|Theme
+外观模式|Appearance
+深色|Dark
+浅色|Light
+跟随系统|Follow system
+强调色|Accent color
+紫色|Violet
+蓝色|Blue
+青绿色|Teal
+琥珀色|Amber
+本地数据源|Local data sources
+本地源路径|Local source path
+测试来源 ·|Test source ·
+已识别 · 无用量|Recognized · No usage
+启用|Enable
+配置|Configure
+要添加的 Harness|Harness to add
+本地数据源路径|Local data source path
+输入已知来源根目录|Enter the source root directory
+浏览|Browse
+添加来源|Add source
+非 Codex 来源覆盖|Other source coverage
+发现按文件计数。解析按来源条目计数，显示最近一次实际解析的结果。入库按用量记录计数。|Discovery counts files. Parsed counts reflect the latest scan that parsed source entries. Imported counts reflect usage records.
+发现文件|Files found
+解析条目|Entries parsed
+入库（本次 / 累计）|Imported (scan / total)
+计时覆盖|Timing coverage
+时间戳 {0} · 轮次耗时 {1} · 请求耗时 / TTFT / 生成时长 {2} / {3} / {4}|Timestamps {0} · Turn duration {1} · Request duration / TTFT / generation time {2} / {3} / {4}
+跳过原因|Reasons for skipping
+默认路径未发现可用来源|No source found at the default path
+此来源已禁用|This source is disabled
+扫描与刷新|Scanning and refresh
+取消扫描|Cancel scan
+继续扫描|Resume scan
+立即扫描|Scan now
+启动时自动发现和扫描|Discover and scan on launch
+自动刷新间隔|Auto-refresh interval
+秒|seconds
+关闭|Off
+增量游标|Scan progress
+每个批次与用量同事务提交|Saved with usage in each batch
+本地存储|Local storage
+自有 SQLite|SQLite database
+独立测试数据库|Isolated test database
+主库大小|Database size
+历史保留|History retention
+长期保留|Kept indefinitely
+采集诊断|Collection diagnostics
+查看明细|View details
+扫描中 · {0}|Scanning · {0}
+等待首次扫描|Awaiting first scan
+扫描耗时|Scan duration
+最近完成采集|Last completed scan
+最早用量|Earliest usage
+调整|Configure
+语言|Language
+时区|Time zone
+项目表示|Project display
+本地别名|Local aliases
+外部网络|Network access
+官方定价与公开汇率|Official pricing and public exchange rates
+采集内容|Collection scope
+离线读取用量元数据|Read usage metadata offline
+最新扫描结果|Latest scan results
+本机结构诊断|Local format diagnostics
+运行诊断|Run diagnostics
+显示格式、字段类型和计数|Show formats, field types and counts
+最近扫描|Recent scans
+错误|Errors
+累计诊断事项|Diagnostic history
+事项|Issue
+数量|Count
+最近发现|Last seen
+备份自有数据库|Back up database
+创建备份|Create backup
+备份包含用量记录、设置、费率和本地名称映射。数据库文件应存放在可信的本地目录。|Backups include usage, settings, rates and local names. Store them in a trusted local folder.
+恢复备份|Restore backup
+准备恢复|Prepare restore
+恢复会替换当前自有数据库的内容。应用会先校验备份并保存当前数据库的恢复副本。|Restoring replaces the current database. The app checks the backup and saves a recovery copy first.
+选择备份并恢复|Choose and restore backup
+用量导出|Export usage
+导出范围|Export range
+当前全局筛选|Current filters
+全部用量历史|All usage history
+导出 JSON|Export JSON
+导出 CSV|Export CSV
+历史管理|Manage history
+重解析现有来源|Reprocess available sources
+核对并重解析|Verify and reprocess
+上次重解析|Last reprocessed
+更新|Updated
+· 保留缺源|· Retained (source missing)
+· 源错误|· Source errors
+删除以当前全局筛选或全部范围进行。应用保留扫描游标。|Delete history within the current filters or across all records. Scan progress is kept.
+预览删除范围|Preview deletion
+此范围有|This scope contains
+条记录。输入「删除」确认。|records. Enter Delete to confirm.
+删除确认|Deletion confirmation
+删除|Delete
+删除已预览历史|Delete previewed history
+时间与显示|Time and display
+IANA 时区|IANA time zone
+应用时区|Apply time zone
+每周起点|Week starts on
+周一|Monday
+周日|Sunday
+Token 显示|Token display
+完整整数|Full numbers
+紧凑单位|Compact numbers
+应用与隐私|App and privacy
+统计库|Usage database
+采集权限|Collection access
+只读|Read-only
+遥测|Telemetry
+未集成|None
+价格更新|Price updates
+手动导入|Manual import
+时间|Time
+粒度|Record level
+正在读取记录…|Loading records…
+所选范围未记录可用耗时|No duration samples in this range
+输入（其余）|Other input
+输入（含缓存）|Input including cache reads
+输出（非推理）|Non-reasoning output
+输出（含推理）|Output including reasoning
+请求平均输出吞吐|Mean request output rate
+{0} 条样本|{0} samples
+平均 TTFT|Mean TTFT
+{0} 条覆盖|{0} records covered
+用量趋势|Usage over time
+Harness 用量分布|Usage by harness
+Token 构成|Token breakdown
+缓存命中率趋势|Cache hit rate over time
+查看缓存|View cache
+性能摘要|Performance summary
+查看性能|View performance
+请求耗时 P50|P50 request duration
+请求耗时 P95|P95 request duration
+轮次耗时 P50|P50 turn duration
+已定位用量时间|Usage with timestamps
+模型排行|Top models
+项目排行|Top projects
+来源健康|Source health
+管理来源|Manage sources
+会话用量排行|Top sessions by usage
+最近用量记录|Recent usage records
+查看日志|View log
+时间分桶|Time bucket
+已包含于总输出|Included in total output
+另有 {0} 条轮次|Plus {0} turns
+Token 使用趋势|Token usage over time
+统计指标|Metric
+Token 用量|Token usage
+缓存读写|Cache reads and writes
+缓存命中率|Cache hit rate
+同期比较|Period comparison
+相同时间长度|Same duration
+选择有限日期范围|Select a bounded date range
+本期|Current period
+前期|Previous period
+时段用量分布|Usage by time of day
+当地小时 Token|Tokens by local hour
+Harness 对比|Harness comparison
+用量明细分析|Usage breakdown
+明细分组|Group by
+按时间粒度|By time interval
+按 Harness|By harness
+按模型|By model
+按项目|By project
+已记录模型|Observed models
+按服务商与完整 ID|By provider and full model ID
+输出量占比|Output share
+有输入和输出的样本|Samples with input and output
+模型使用排行|Model usage ranking
+模型排行维度|Rank models by
+模型家族|Model family
+输出占比|Output share
+模型用量趋势|Model usage over time
+服务商分布|Usage by provider
+推理强度分布|Usage by reasoning effort
+服务档位分布|Usage by service tier
+多模型比较|Compare models
+清除比较|Clear comparison
+加权缓存命中率|Weighted cache hit rate
+{0} / {1} 条有效记录|{0} / {1} valid records
+缓存读取 Token|Cache-read tokens
+{0} 条有字段|{0} records with a known value
+缓存写入 Token|Cache-write tokens
+基准为相同输入全部未缓存|Compared with the same input at the uncached rate
+读取字段覆盖|Cache-read field coverage
+加权率仅用可比较的字段|Weighted rate uses comparable records only
+缓存读写量趋势|Cache reads and writes over time
+各模型缓存效率|Cache efficiency by model
+读取|Reads
+各来源缓存效率|Cache efficiency by source
+样本|Samples
+缓存效率分布 · 请求级|Cache efficiency by request
+最近缓存记录|Recent cache records
+缓存记录状态|Cache status
+所有缓存状态|All cache statuses
+有缓存读取|Has cache reads
+确认零读取|Confirmed zero reads
+有缓存写入|Has cache writes
+查看完整日志|View full log
+请求端到端耗时|End-to-end request duration
+轮次耗时|Turn duration
+请求 TTFT|Request TTFT
+请求输出 TPS|Request output TPS
+Codex 轮次耗时|Codex turn duration
+Codex 轮次首 Token|Codex turn TTFT
+Codex 轮次输出 TPS|Codex turn output TPS
+暂无覆盖日期|No dates covered
+至|to
+缺少可归属同一模型请求的开始与结束时间，或来源没有记录请求耗时。|The source lacks matching start and end times or a reported duration for the same request.
+OpenCode 助手消息区间来自创建和完成时间。|OpenCode assistant message duration uses creation and completion timestamps.
+缺少同一请求的发起时间与首 Token 时间，或来源没有记录请求级 TTFT。|The source lacks matching request start and first-token times or a reported request TTFT.
+需要同一请求的输出 Token 和独立生成时长。若缺任一项，该请求不计入。|Requires output tokens and a recorded generation duration for the same request.
+需要同一轮次 ID 的起止事件，以及结束事件报告的 duration_ms。|Requires matching turn start and end events and the end event's duration_ms.
+需要已配对的 Codex 轮次结束事件提供 time_to_first_token_ms。|Requires time_to_first_token_ms from a matched Codex turn end event.
+同轮次的输出 Token 除以推理与助手输出窗口的并集时长。工具与空等时间不计入。|Output tokens divided by the combined duration of distinct reasoning and assistant output intervals. Tool time and idle gaps are excluded.
+轮次缺少耗时|Missing turn duration
+文件有未配对的轮次起点|Unmatched turn start in file
+日志尾部尚未写完|Log tail is incomplete
+候选行无法读取|Could not read candidate lines
+未发现可用的 Codex 日志|No usable Codex logs found
+轮次未成功完成|Turn did not finish successfully
+没有推理或助手输出窗口|No reasoning or assistant output interval
+输出项起止时间缺失或冲突|Output interval timestamps are missing or conflict
+缺少同轮次的响应级用量|No response usage for this turn
+多个响应或用量冲突，无法可靠归属|Multiple responses or conflicting usage
+缺少正数输出 Token|No positive output token count
+已有轮次计时，待回填输出证据|Turn duration available. Output evidence awaits backfill.
+均值|Mean
+指标|Metric
+有效样本|Valid samples
+覆盖日期|Dates covered
+Codex 轮次性能|Codex turn performance
+正在读取历史…|Reading history…
+回填 Codex 计时|Backfill Codex timing
+个有效样本 ·|valid samples ·
+最近回填读取|Last backfill read
+份文件，|files,
+次配对带输出 TPS，新增或补全|matches with output TPS and
+条。|records added or filled.
+当前范围没有已配对的 Codex 轮次。可查看全部历史，或从仍可读的本地日志回填。|No matched Codex turns in this range. View all history or backfill from local logs.
+趋势| over time
+性能粒度|Performance record level
+所有记录粒度|All record levels
+请求级|Request level
+轮次级|Turn level
+所选范围未记录匹配的计时字段|No matching timing evidence in this range
+指标分布|Metric distribution
+样本数|Sample count
+该指标尚无样本|No samples for this metric
+计时证据|Timing evidence
+历史回填诊断|Backfill diagnostics
+请求级性能|Request performance
+缺失证据|Missing evidence
+Codex 历史轮次|Codex turn history
+开始时间|Started at
+轮次首 Token|Turn TTFT
+轮次输出 TPS|Turn output TPS
+TPS 缺失原因|Missing TPS reason
+缺少输出证据|Missing output evidence
+结果|Result
+模型性能比较|Model performance comparison
+其他来源轮次记录|Turns from other sources
+项目组|Project groups
+含无项目归属组|Includes unassigned records
+会话级汇总|Session-level summaries
+轮次记录|Turn records
+已知总量合计|Known total token count
+已成功请求|Successful requests
+仅请求级且状态明确|Request-level records with a known status
+项目用量排行|Project usage ranking
+项目别名|Project alias
+本地项目别名|Local project alias
+保存项目别名|Save project alias
+用量历史|Usage history
+会话列表|Sessions
+搜索会话／项目别名|Search session or project alias
+会话排序|Sort sessions
+没有匹配的会话|No matching sessions
+正在读取会话…|Loading sessions…
+个会话 · 第|sessions · Page
+页|pages
+上一页|Previous page
+下一页|Next page
+会话详情|Session details
+在日志中查看|View in log
+用量记录|Usage records
+已记录请求|Recorded requests
+会话别名|Session alias
+本地显示别名|Local display alias
+选择一条会话查看用量、别名和父子关系|Select a session to see usage, its alias and related sessions.
+父子与分叉关系|Parent, child and fork relationships
+子代理|Subagent
+分叉会话|Forked session
+父会话|Parent session
+子会话|Child sessions
+来源未记录可识别的父子关系|No identifiable session relationships in the source
+选择要查看关系的会话|Select a session to view relationships
+所选会话最近用量|Recent usage in selected session
+选择会话后显示最近记录|Select a session to see recent records
+{0} 条请求级|{0} request-level records
+各粒度中明确成功记录|Succeeded records across all levels
+含记录了消耗的失败|Failed records with reported usage
+含记录了消耗的中断|Interrupted records with reported usage
+请求与用量记录|Request and usage records
+搜索记录|Search records
+记录 ID、会话或模型|Record ID, session or model
+条 · 第|records · Page
+每页记录|Records per page
+每页|Per page
+记录状态分布|Records by status
+请求级记录趋势|Request records over time
+支付币种|Payment currency
+输入 JPY 或日元|Enter JPY or Japanese yen
+匹配币种|Matching currencies
+未找到匹配币种|No matching currencies
+请输入或选择有效的支付币种|Enter or choose a valid payment currency.
+模型成本按 USD 显示|Model costs are shown in USD
+{0} 条记录 · 标准档参考|{0} records · Standard tier reference
+订阅支付 USD 合计|Subscriptions total in USD
+笔已计入 ·|included ·
+笔缺汇率|missing a rate
+当前费用覆盖|Cost coverage
+{0} 条缺少适用费用|{0} records without applicable costs
+导出估值明细|Export cost estimates
+所选币种和口径暂无适用费用|No applicable costs for this selection
+费用结构|Cost breakdown
+非缓存输入|Uncached input
+订阅支付记录|Subscription payments
+订阅支付币种筛选|Filter payments by currency
+全部币种|All currencies
+正在更新汇率…|Updating exchange rates…
+更新汇率|Update exchange rates
+记一笔支付|Add payment
+汇率暂不可用。已有汇率沿用上次成功值。|Exchange rates are unavailable. Previously saved rates still apply.
+USD 等值按最新可用公开汇率折算。|USD equivalents use the latest available public exchange rates.
+笔缺少汇率，尚未计入美元合计。|payments are excluded from the USD total until a rate is available.
+新增订阅支付|Add subscription payment
+编辑订阅支付|Edit subscription payment
+金额|Amount
+周期起始|Period start
+周期结束（不含）|Period end (exclusive)
+保存支付|Save payment
+保存修改|Save changes
+确认删除订阅支付|Confirm subscription payment deletion
+（不含）|(exclusive)
+确认删除该笔支付|Delete this payment
+本地名称|Local name
+结束|End
+原币金额|Original amount
+USD 等值|USD equivalent
+尚未计入|Excluded
+汇率更新时间|Exchange rate date
+原币 USD|Originally USD
+暂无可用汇率|No rate available
+操作|Actions
+编辑|Edit
+费用明细|Cost details
+费用分组|Group costs by
+分组|Group
+估值覆盖|Estimate coverage
+按本地费率重算|Recalculate using local rates
+参考价快照日期|Reference rate snapshot date
+留空采用当前有效的美元参考费率。订阅支付保留原币。|Leave blank to use current USD reference rates. Payments keep their original currency.
+查看用量与费率依据|View usage and pricing evidence
+查看未覆盖记录|View records without prices

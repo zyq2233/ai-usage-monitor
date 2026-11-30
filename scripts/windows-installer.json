@@ -1,0 +1,25 @@
+{
+  "appId": "local.aiusagemonitor.desktop",
+  "productName": "AI Usage Monitor",
+  "artifactName": "AI-Usage-Monitor-${version}-windows-${arch}-setup.${ext}",
+  "win": {
+    "target": "nsis",
+    "icon": "desktop/icons/app.ico",
+    "signExecutable": false
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowElevation": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": false,
+    "createStartMenuShortcut": true,
+    "deleteAppDataOnUninstall": false,
+    "runAfterFinish": false,
+    "packElevateHelper": false,
+    "installerIcon": "desktop/icons/app.ico",
+    "uninstallerIcon": "desktop/icons/app.ico",
+    "installerLanguages": ["en_US", "zh_CN"],
+    "multiLanguageInstaller": true
+  }
+}
