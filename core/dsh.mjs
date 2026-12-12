@@ -35,7 +35,11 @@ export function dshLine(event, state, { loc, write }) {
     }
     return;
   }
-  if (event.type === 'session/end-seed' && data.inherited === true) return;
+  if (event.type === 'session/end-seed' && data.inherited === true) {
+    // An active file may acquire the boundary only after the header was scanned.
+    if (state.seeded && state.cut == null) state.cut=loc;
+    return;
+  }
   if (!settlement.has(event.type)) { write.skip?.('non_settlement_event'); return; }
   if (state.seeded && (state.cut == null || loc <= state.cut)) { write.skip?.('inherited_settlement'); return; }
   let observed = data.usage;

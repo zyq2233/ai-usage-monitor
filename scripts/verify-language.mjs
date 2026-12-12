@@ -25,6 +25,22 @@ try {
   let page=await app.firstWindow();
   await nav(page,'zh').getByRole('button',{name:'设置',exact:true}).click();
   await page.getByRole('button',{name:'显示与隐私',exact:true}).click();
+  await themed(page,'dark','orange');
+  const network=page.getByRole('checkbox',{name:'允许查询公开价格与汇率'});
+  assert.ok(await network.isChecked());
+  await network.click();
+  await page.waitForFunction(async()=>!(await window.usage.invoke('config')).preferences.allowNetwork);
+  await page.waitForFunction(()=>!document.querySelector('main input[type=checkbox]').checked);
+  assert.equal(await network.isChecked(),false);
+  for (const command of ['officialPriceCheck','exchangeRefresh']) {
+    const denied=await page.evaluate(async command=>{
+      try{await window.usage.invoke(command,{force:true});return false;}
+      catch(error){return String(error.message).includes('network_disabled');}
+    },command);
+    assert.ok(denied,command+' must be blocked by the main process');
+  }
+  result.offlineEnforced=true;
+  await page.getByRole('radio',{name:'紫色',exact:true}).click();
   await themed(page,'dark','violet');
   await page.getByRole('radio',{name:'浅色',exact:true}).click();
   await themed(page,'light','violet');
@@ -34,15 +50,22 @@ try {
   await themed(page,'light','amber');
   await page.getByRole('radio',{name:'青绿色',exact:true}).click();
   await themed(page,'light','teal');
-  result.accents=['violet','blue','amber','teal'];
-  await page.getByRole('radio',{name:'跟随系统',exact:true}).click();
-  await page.emulateMedia({colorScheme:'dark'});
-  await themed(page,'dark','teal');
-  await page.emulateMedia({colorScheme:'light'});
-  await themed(page,'light','teal');
+  result.accents=['orange','violet','blue','amber','teal'];
+  for (let round=0;round<3;round++) {
+    await page.emulateMedia({colorScheme:'light'});
+    await page.getByRole('radio',{name:'跟随系统',exact:true}).click();
+    await page.emulateMedia({colorScheme:'dark'});
+    await page.waitForFunction(()=>document.querySelector('input[name="appearance"][value="system"]').checked &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches);
+    await themed(page,'dark','teal');
+    await page.emulateMedia({colorScheme:'light'});
+    await themed(page,'light','teal');
+    await page.getByRole('radio',{name:'浅色',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('input[name="appearance"][value="light"]').checked);
+  }
   result.systemAppearance=true;
-  await page.getByRole('radio',{name:'浅色',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('input[name="appearance"][value="light"]').checked);
+  await page.emulateMedia({colorScheme:'dark'});
+  await themed(page,'light','teal');
   await page.getByLabel('界面语言').selectOption('en-US');
   await page.getByLabel('Interface language').waitFor();
   assert.equal(await page.locator('html').getAttribute('lang'),'en-US');
@@ -81,7 +104,7 @@ try {
         for(let i=0;i<data.length;i+=4) if(data[i+3]>160 && color.every((channel,n)=>Math.abs(data[i+n]-channel)<12))hits++;
         return {scheme:style.colorScheme,background:style.getPropertyValue('--bg').trim(),accent,hits};
       });
-      assert.deepEqual([rendered.scheme,rendered.background,rendered.accent],['light','#f2f5fa','#086d61']);
+      assert.deepEqual([rendered.scheme,rendered.background,rendered.accent],['light','#f7f8fa','#108e7f']);
       assert.ok(rendered.hits>10);
       result.chartThemed=true;
       await page.screenshot({path:join(output,'light-teal-overview.png')});
@@ -108,6 +131,7 @@ try {
   assert.equal(await page.locator('html').getAttribute('lang'),'zh-CN');
   const final=await page.evaluate(()=>window.usage.invoke('config'));
   assert.equal(final.stats.records,state.stats.records);
+  assert.equal(final.preferences.allowNetwork,false);
   result.switchToChinese=true;
 } finally {
   await app.close();

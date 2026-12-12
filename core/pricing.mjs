@@ -25,7 +25,7 @@ export function validateRate(data) {
   const source = safeLabel(data?.source,300);
   const min = data?.contextMin == null || data.contextMin === '' ? null : count(data.contextMin);
   const max = data?.contextMax == null || data.contextMax === '' ? null : count(data.contextMax);
-  if (!provider || !model || !currency || !['historical','reference'].includes(kind) || start == null ||
+  if (!provider || !model || !currency || (data.tier && !tier) || !['historical','reference'].includes(kind) || start == null ||
       (data?.end && (end == null || end <= start)) || !ruleModes.includes(writeMode) || !unit || !source ||
       !isoDay(data?.verified) || (data?.contextMin && min == null) || (data?.contextMax && max == null) ||
       (min != null && max != null && min >= max)) throw new Error('invalid_rate');
@@ -35,7 +35,7 @@ export function validateRate(data) {
     if (data[key] != null && data[key] !== '' && !raw) throw new Error('invalid_rate');
     prices[key] = raw ? decimalText(raw) : null;
   }
-  if ((prices.input == null || prices.output == null) && !data.disabled) throw new Error('invalid_rate');
+  if ((prices.input == null || prices.output == null) && data.disabled !== true) throw new Error('invalid_rate');
   const cacheCondition = safeLabel(data.cacheCondition,120) || null;
   return { kind, provider, model, currency, tier, start:fromDate(start), end:end == null ? null : fromDate(end),
     source, verified:data.verified, unit, writeMode, cacheCondition,
@@ -188,7 +188,7 @@ export function exportRates(db) {
 }
 
 function compile(row) {
-  return { ...row, since:date(row.start), until:row.end ? date(row.end) : null,
+  return { ...row, scope:ruleScope(row), since:date(row.start), until:row.end ? date(row.end) : null,
     amounts:Object.fromEntries(fields.map(field => [field,decimal(row[field])])),
     min:count(row.contextMin), max:count(row.contextMax) };
 }
@@ -208,15 +208,19 @@ export function priceIndex(db) {
   return mapping;
 }
 
-export function valueTokens(rule, tokens) {
+// Keep amounts as [integer, scale] until the final display or export boundary.
+// A valid unit price may gain six decimal places when divided by one million.
+function valueTokens(rule, tokens) {
   const {input,output,cacheRead,cacheWrite} = tokens;
   if (input == null || output == null || cacheRead == null || input < cacheRead ||
       (rule.writeMode !== 'unrecorded' && cacheWrite == null) ||
       (rule.writeMode === 'unrecorded' && cacheWrite != null && cacheWrite > 0n) ||
       (rule.cacheCondition && cacheWrite > 0n && tokens.cacheCondition !== rule.cacheCondition)) return null;
   const write = cacheWrite ?? 0n;
-  const exclusive = rule.writeMode === 'exclusive' || rule.writeMode === 'included';
-  const fresh = input-cacheRead-(exclusive ? write : 0n);
+  // Included writes are part of ordinary billable input. Only exclusive writes
+  // move tokens out of the input bucket into their own price category.
+  if (rule.writeMode === 'included' && write > input-cacheRead) return null;
+  const fresh = input-cacheRead-(rule.writeMode === 'exclusive' ? write : 0n);
   if (fresh < 0n) return null;
   const counts = {input:fresh,output,cacheRead,cacheWrite:rule.writeMode === 'included' ? 0n : write};
   const divisor = rule.unit === 1000000 ? 6 : 3;
@@ -226,20 +230,26 @@ export function valueTokens(rule, tokens) {
     const amount = rule.amounts[key];
     if (number && !amount) return null;
     const portion = !number ? [0n,0] : [number*amount[0],amount[1]+divisor];
-    breakdown[key] = decimalText(portion);
+    breakdown[key] = portion;
     total = addDecimal(total,portion);
   }
   const inputPrice = rule.amounts.input;
   const withoutCache = inputPrice ? addDecimal([input*inputPrice[0],inputPrice[1]+divisor],
     [output*(rule.amounts.output?.[0] ?? 0n),(rule.amounts.output?.[1] ?? 0)+divisor]) : null;
   const savings = withoutCache ? addDecimal(withoutCache,[-total[0],total[1]]) : null;
-  return { rateId:rule.id, amount:decimalText(total), currency:rule.currency, breakdown,
-    savings:savings ? decimalText(savings) : null };
+  return {rateId:rule.id,amount:total,currency:rule.currency,breakdown,savings};
 }
 
-export function estimates(index,row,kind,selection) {
+function displayEstimate({rateId,amount,currency,breakdown,savings}) {
+  return {rateId,amount:decimalText(amount),currency,
+    breakdown:Object.fromEntries(Object.entries(breakdown).map(([key,part])=>[key,decimalText(part)])),
+    savings:savings ? decimalText(savings) : null};
+}
+
+function estimateAmounts(index,row,kind,selection) {
   if (!row.provider || !row.model || row.grain === 'session_total' || (kind === 'historical' && row.at == null)) return [];
-  const set = index.get(json([kind,row.provider.toLowerCase(),row.model])) ?? [];
+  const set = index.get(json([kind,row.provider.toLowerCase(),row.model]));
+  if (!set) return [];
   const at = kind === 'historical' ? Number(row.at) : selection ?? Date.now();
   const currencies = new Map();
   const blocking = new Map();
@@ -248,7 +258,7 @@ export function estimates(index,row,kind,selection) {
     if (rule.tier && rule.tier.toLowerCase() !== (kind === 'reference' ? 'standard' : row.tier?.toLowerCase())) continue;
     if ((rule.min != null || rule.max != null) && (row.grain!=='request' || row.input == null ||
       (rule.min != null && row.input < rule.min) || (rule.max != null && row.input >= rule.max))) continue;
-    const scope = ruleScope(rule);
+    const scope = rule.scope;
     if (blocking.has(scope)) continue;
     blocking.set(scope,true);
     if (!rule.disabled) {
@@ -279,11 +289,11 @@ export function calculate(db,{id,input,output,cacheRead,cacheWrite,cacheConditio
   }
   const estimate = valueTokens(compiled,tokens);
   if (!estimate) throw new Error('insufficient_pricing_fields');
-  const money = decimal(budget), cost = decimal(estimate.amount);
+  const money = decimal(budget), cost = estimate.amount;
   const packageCount = money && cost[0] > 0n
     ? money[0] * 10n**BigInt(cost[1]) / (cost[0] * 10n**BigInt(money[1])) : null;
   const packageTokens = packageCount != null ? (tokens.input+tokens.output)*packageCount : null;
-  return {...estimate, packages:packageCount?.toString() ?? null, budgetTokens:packageTokens?.toString() ?? null};
+  return {...displayEstimate(estimate), packages:packageCount?.toString() ?? null, budgetTokens:packageTokens?.toString() ?? null};
 }
 
 function paymentValues(data,previous) {
@@ -329,6 +339,14 @@ export function removePayment(db,{expected}) {
   });
 }
 
+export function estimates(index,row,kind,selection) {
+  return estimateAmounts(index,row,kind,selection).map(displayEstimate);
+}
+
+export function usdAmounts(index,row,kind,selection) {
+  return estimateAmounts(index,row,kind,selection).filter(rule=>rule.currency==='USD');
+}
+
 export function usdEstimates(index,row,kind,selection) {
-  return estimates(index,row,kind,selection).filter(rule=>rule.currency==='USD');
+  return usdAmounts(index,row,kind,selection).map(displayEstimate);
 }

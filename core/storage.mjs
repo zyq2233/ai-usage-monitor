@@ -85,7 +85,9 @@ export function openStore(path = defaultPath(), { readOnly = false, allowOlder =
     }
     if (version > SCHEMA_VERSION || (readOnly && (version < 1 || (!allowOlder && version !== SCHEMA_VERSION)))) throw new Error('unsupported_database_version');
     if (!readOnly) {
-      db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL');
+      // Batched imports update several indexes. Keep hot pages available between
+      // batches and checkpoint less often without changing commit durability.
+      db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=4096');
       if (version < SCHEMA_VERSION) transaction(db, () => {
         const applied = db.prepare('PRAGMA user_version').get().user_version;
         for (let index = applied; index < SCHEMA_VERSION; index++) db.exec(migrations[index]);
@@ -145,7 +147,8 @@ export function upsertSource(db, harness, root, automatic = false) {
   if (!Object.hasOwn(HARNESS, harness)) throw new Error('invalid_harness');
   const path = process.platform === 'win32' ? root.toLowerCase() : root;
   const id = alias(getSetting(db, 'identitySalt'), `source:${harness}`, path);
-  db.prepare(`INSERT INTO sources(id,harness,root,enabled,automatic) VALUES (?,?,?,1,?) ON CONFLICT(id) DO NOTHING`)
+  db.prepare(`INSERT INTO sources(id,harness,root,enabled,automatic) VALUES (?,?,?,1,?)
+    ON CONFLICT(id) DO UPDATE SET automatic=0 WHERE excluded.automatic=0 AND sources.automatic=1`)
     .run(id, harness, root, Number(automatic));
   return id;
 }
@@ -172,7 +175,9 @@ export function createWriter(db, source, file) {
   const issue = db.prepare('INSERT OR IGNORE INTO issues VALUES (?,?,?,?,?)');
   const lookupIdentity = db.prepare('SELECT usage_id FROM usage_identities WHERE alias=?');
   const saveIdentity = db.prepare('INSERT OR IGNORE INTO usage_identities VALUES (?,?)');
-  const findUsage = bigStatement(db,'SELECT total,input,output FROM usage WHERE id=?');
+  const findUsage = bigStatement(db,'SELECT total,input,output,status,source,file FROM usage WHERE id=?');
+  // OpenCode can commit an unfinished assistant message, then settle it in place.
+  const settle = openCodeSettlement(db,source.harness);
   const suppressed = db.prepare('SELECT 1 FROM suppressed_usage WHERE id=?');
   const harness = source.harness;
   const sessionAlias = (id) => alias(salt, `session:${harness}`, id);
@@ -198,13 +203,19 @@ export function createWriter(db, source, file) {
         return false;
       }
       if (linked.size === 1) id = linked.values().next().value;
-      if (suppressed.get(id) || suppressed.get(canonical) || identities.some(identity => suppressed.get(identity))) return false;
+      if (suppressed.get(id) || (id!==canonical && suppressed.get(canonical)) || identities.some(identity => suppressed.get(identity))) return false;
       insertSession.run(session, harness, sessionAlias(row.parent), project, row.relation ?? null, row.sessionStart ?? null);
       if (project) createProject.run(project, '项目 ' + project.slice(0, 8));
       if (row.total != null && row.tokens.sourceTotal != null && row.total !== row.tokens.sourceTotal) {
         issue.run(source.id, file, row.loc ?? -1, 'source_total_differs', Date.now());
       }
       const prior = findUsage.get(id);
+      if (settle && prior?.status==='unknown' && prior.source===source.id && prior.file===file &&
+          row.status!=='unknown' && row.total!=null) {
+        settle.run(row.status,row.duration,row.tokens.input,row.tokens.output,row.tokens.cacheRead,row.tokens.cacheWrite,
+          row.tokens.reasoning,row.tokens.sourceTotal,row.total,json(row.fields),row.reportedAmount,row.currency,id);
+        return 'updated';
+      }
       if (prior && ['total','input','output'].some(field => {
         const current = field === 'total' ? row.total : row.tokens[field];
         return prior[field] != null && current != null && prior[field] !== current;
@@ -215,9 +226,15 @@ export function createWriter(db, source, file) {
         ...TOKEN_FIELDS.map(field => row.tokens[field]), row.total, json(row.fields), row.duration ?? null, row.ttft ?? null,
         row.reportedAmount, row.currency, row.writeMode ?? null, row.loc ?? null,row.generationMs??null).changes > 0;
       for (const identity of identities) saveIdentity.run(identity,id);
-      return inserted && !prior;
+      return inserted && prior ? 'updated' : inserted;
     },
   };
+}
+
+function openCodeSettlement(db,harness) {
+  if (harness!=='opencode') return null;
+  return db.prepare(`UPDATE usage SET status=?,duration=?,input=?,output=?,cache_read=?,cache_write=?,reasoning=?,
+    source_total=?,total=?,fields=?,reported=coalesce(?,reported),currency=coalesce(?,currency) WHERE id=?`);
 }
 
 export function createCodexTurnWriter(db, source) {

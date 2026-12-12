@@ -33,8 +33,9 @@ export function isoTime(value) {
 }
 
 export function epochTime(value) {
+  if (typeof value==='string' ? !/^\d+$/.test(value) : typeof value!=='number' && typeof value!=='bigint') return null;
   const n = Number(value);
-  return value != null && Number.isSafeInteger(n) && n >= 0 && n < 8640000000000000 ? n : null;
+  return Number.isSafeInteger(n) && n >= 0 && n < 8640000000000000 ? n : null;
 }
 
 export function duration(start, finish) {
@@ -68,6 +69,7 @@ export function decimalText([number, scale]) {
 }
 
 export function addDecimal(a, b) {
+  if (a[1]===b[1]) return [a[0]+b[0],a[1]];
   const scale = Math.max(a[1], b[1]);
   return [a[0] * 10n ** BigInt(scale - a[1]) + b[0] * 10n ** BigInt(scale - b[1]), scale];
 }

@@ -18,6 +18,8 @@ if (!$extractor) { throw 'Build the Windows distribution to cache the installer 
 if ($LASTEXITCODE -ne 0) { throw 'Installer payload could not be extracted.' }
 $exe = Join-Path $sandbox 'AI Usage Monitor.exe'
 if (!(Test-Path -LiteralPath $exe)) { throw 'Missing packaged application.' }
+& node (Join-Path $project 'scripts/verify-icons.mjs') $artifact $exe
+if ($LASTEXITCODE -ne 0) { throw 'Installer icon verification failed.' }
 $product = Get-Item -LiteralPath $exe
 $app = Join-Path $sandbox 'resources/app'
 if ($product.VersionInfo.ProductName -ne 'AI Usage Monitor' -or

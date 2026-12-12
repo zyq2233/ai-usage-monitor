@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Activity, Calculator, Database, Download, FileJson, FolderOpen, History, Layers, Play, Plus, RefreshCw, Save,
-  Settings, ShieldCheck, Square, Upload } from 'lucide-react'
-import { DataTable, Panel } from './components'
+import { Download, FolderOpen, Play, Plus, RefreshCw, Save, Square, Upload } from 'lucide-react'
+import { DataTable, GroupLabel, Panel } from './components'
 import { exact, invoke, moneyLabel, timeLabel, zh, errorText, type Config, type Filter, type Preferences, type Rate, type RatePreview, type OfficialPricePreview,
   type Progress, type Estimate } from './types'
 
@@ -17,15 +16,15 @@ const localDay=(value:string,zone:string)=>new Intl.DateTimeFormat('sv-SE',{
   timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',
 }).format(Date.parse(value))
 const appearances={dark:'深色',light:'浅色',system:'跟随系统'} as const
-const accents={violet:'紫色',blue:'蓝色',teal:'青绿色',amber:'琥珀色'} as const
+const accents={orange:'朱橙色',violet:'紫色',blue:'蓝色',teal:'青绿色',amber:'琥珀色'} as const
 
 export function RatesPage({info,action,revision}:{info:Config;action:Action;revision:number}) {
   const [saved,setSaved]=useState<Rate[]|null>(null)
   const [error,setError]=useState('')
-  const [kind,setKind]=useState<Rate['kind']>('historical')
+  const [kind,setKind]=useState<Rate['kind']>('reference')
   const [provider,setProvider]=useState('')
   const [search,setSearch]=useState('')
-  const [editing,setEditing]=useState<Rate>(makeRate('historical'))
+  const [editing,setEditing]=useState<Rate>(makeRate('reference'))
   const [selection,setSelection]=useState('')
   const [preview,setPreview]=useState<{rules:Rate[];preview:RatePreview}|null>(null)
   const [official,setOfficial]=useState<OfficialPricePreview|null>(null)
@@ -52,7 +51,8 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
   const updateKind=(value:Rate['kind'])=>{setKind(value);setEditing(makeRate(value))}
   const edit=(row:Rate)=>{
     setEditing(row.start ? {...row} : {...makeRate(kind),model:row.model,provider:row.provider})
-    if(row.id)setSelection(row.id)
+    setSelection(row.id??'')
+    setCalculated(null)
   }
   const save=(event:FormEvent)=>{
     event.preventDefault()
@@ -91,13 +91,13 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
         <button className={kind==='reference'?'active':''} onClick={()=>updateKind('reference')}>参考价格</button>
       </div>
       <span className="spacer"/>
-      <button onClick={checkOfficial} disabled={priceBusy}><RefreshCw size={15}/>{priceBusy?'正在处理…':'检查官方价格更新'}</button>
+      <button onClick={checkOfficial} disabled={priceBusy||!info.preferences.allowNetwork}><RefreshCw size={15}/>{!info.preferences.allowNetwork?'联网查询已关闭':priceBusy?'正在处理…':'检查官方价格更新'}</button>
       <button onClick={()=>void action<{rules:Rate[];preview:RatePreview}>('priceImport').then(row=>{if(row)setPreview(row)})}><Upload size={15}/>导入本地文件</button>
       <button onClick={()=>void action('priceExport')}><Download size={15}/>导出费率</button>
-      <button className="primary" onClick={()=>setEditing(makeRate(kind))}><Plus size={15}/>新增费率</button>
+      <button className="primary" onClick={()=>{edit(makeRate(kind));document.querySelector<HTMLInputElement>('.rate-editor input')?.focus()}}><Plus size={15}/>新增费率</button>
     </div>
     {error&&<div className="inline-error">{error}</div>}
-    {official&&<Panel title="官方价格更新预览" icon={RefreshCw} actions={<>
+    {official&&<Panel title="官方价格更新预览" actions={<>
       <button onClick={()=>setOfficial(null)} disabled={priceBusy}>关闭预览</button>
       <button className="primary" disabled={priceBusy||!official.changed.length} onClick={confirmOfficial}>确认保存为新版本</button>
     </>}>
@@ -119,7 +119,7 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
         {!!official.unmatched.length&&<ul>{official.unmatched.map((r,i)=><li key={i}>{r.provider} · {r.model} · {r.tier??'档位缺失'} · {r.currency} / {r.unit} · {contextLabel(r)} · {r.cacheCondition??r.writeMode}</li>)}</ul>}
       </details>
     </Panel>}
-    {preview&&<Panel title="费率导入预览" icon={FileJson} actions={<>
+    {preview&&<Panel title="费率导入预览" actions={<>
       <button onClick={()=>setPreview(null)}>取消</button>
       <button className="primary" onClick={()=>void action('priceSave',{rules:preview.rules,reviewed:preview.preview.fingerprint}).then(saved=>{if(saved)setPreview(null)})}>确认导入</button>
     </>}>
@@ -133,9 +133,9 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
           {key:'output',label:'输出价',cell:v=>[v.old?.output,v.r.output].filter(Boolean).join(' → ')||'—'}]}/>
     </Panel>}
     <div className="grid wide-left">
-      <Panel title="模型费率列表" icon={Layers} actions={<span className="muted">{filtered.length} 条</span>}>
+      <Panel title="模型费率列表" className="rate-list" actions={<span className="muted">{filtered.length} 条</span>}>
         <DataTable rows={filtered} columns={[
-          {key:'model',label:'完整模型 ID',cell:r=>r.model||'未知模型'},{key:'provider',label:'服务商',cell:r=>r.provider||'未知'},
+          {key:'model',label:'服务商 / 模型',cell:r=><GroupLabel text={(r.model||'未知模型')+' · '+(r.provider||'未知')}/>},
           {key:'start',label:'生效日期',cell:r=>r.start?localDay(r.start,info.preferences.zone):'—'},{key:'input',label:'输入',numeric:true,cell:r=>r.input??'—'},
           {key:'cr',label:'缓存读',numeric:true,cell:r=>r.cacheRead??'—'},{key:'cw',label:'缓存写',numeric:true,cell:r=>r.cacheWrite??'—'},
           {key:'output',label:'输出',numeric:true,cell:r=>r.output??'—'},{key:'context',label:'输入上下文',cell:r=>r.id?contextLabel(r):'—'},
@@ -144,7 +144,7 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
           onPick={edit} rowKey={(r,i)=>r.id??r.model+i} selected={editing.id}
           empty={saved?'没有匹配的费率或已记录模型':'正在读取费率…'}/>
       </Panel>
-      <Panel title="费率编辑" icon={Settings}>
+      <Panel title="费率编辑" className="rate-editor">
         <form className="form-grid panel-body" onSubmit={save}>
           {rateInput('完整模型 ID','model',true)}{rateInput('服务商','provider',true)}
           {rateInput('生效日期或含时区时间','start',true)}{rateInput('截止日期或含时区时间','end')}
@@ -164,8 +164,8 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
       </Panel>
     </div>
     <div className="grid wide-left">
-      <Panel title="API 参考与预算计算器" icon={Calculator}>
-        <form className="panel-body calculator" onSubmit={calc}>
+      <Panel title="API 参考与预算计算器">
+        <form className="panel-body calculator" onSubmit={calc} onChange={()=>setCalculated(null)}>
           <label>适用费率版本<select name="id" required value={selection} onChange={e=>setSelection(e.target.value)}>
             <option value="">选择本地费率</option>{rules.filter(r=>!r.disabled&&r.id).map(r=><option value={r.id} key={r.id}>
               {r.model} · {r.tier??'通用'} · {contextLabel(r)} · {r.currency} · {localDay(r.start,info.preferences.zone)}</option>)}</select></label>
@@ -180,7 +180,7 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
         <div className="price-result"><span>单次组合估值<strong>{moneyLabel(calculated??undefined)}</strong></span>
           <span>按相同组合可用预算<strong>{calculated?.packages==null?'—':`${exact(calculated.packages)} 组 / ${exact(calculated.budgetTokens)} Token`}</strong></span></div>
       </Panel>
-      <Panel title="费率版本记录" icon={History}>
+      <Panel title="费率版本记录">
         <DataTable rows={versions} columns={[
           {key:'start',label:'生效日期',cell:r=>localDay(r.start,info.preferences.zone)},
           {key:'created',label:'保存时间',cell:r=>timeLabel(r.created,info.preferences.zone,true)},
@@ -204,12 +204,34 @@ const skips:Record<string,string>={
   invalid_dsh_event:'事件格式无效',unsupported_dsh_header:'会话版本不支持',missing_dsh_sequence:'结算序号缺失',
   missing_generation_usage:'生成记录缺少计数',invalid_antigravity_proto:'Protobuf 无法解析',
   identity_missing_for_possible_step_mirror:'可能为镜像且缺少身份',invalid_json_line:'JSONL 行无效',
+  initial_baseline_unallocated:'首次累计量中的历史部分无法归入具体时段',
+  paired_response_counter_scope_differs:'响应和快照统计范围不同，已按响应计入',
+  lineage_requires_owner_marker:'分叉缺少边界，需按归属标记区分历史',
+  cumulative_reset_or_correction:'累计值下降，已从新基线继续',
+  unreconciled_response_and_snapshot:'响应与快照无法核对',
+  response_and_snapshot_usage_conflict:'响应与快照用量冲突',
+  invalid_response_usage:'响应标识或计数无效',
+  invalid_codex_event:'Codex 事件格式无效',
+  cumulative_totals_missing:'累计用量缺失',
+  seed_boundary_missing:'继承历史的结束标记缺失',
+  source_permission:'没有读取权限',
+  source_busy:'来源暂时被占用',
+  source_missing:'来源文件已移动或缺失',
+  source_read_error:'无法读取来源',
+  unsupported_schema:'来源格式不受支持',
+  invalid_zstd_frame:'压缩帧无效',
+  invalid_zstd_block:'压缩块无效',
+  zstd_frame_too_large:'压缩帧过大',
+  jsonl_line_too_large:'单条日志过大',
+  ambiguous_identity_bridge:'多个记录标识无法唯一对应',
+  source_total_differs:'来源总量与分项合计不同',
+  identity_usage_conflict:'同一记录标识对应不同用量',
 }
 function ScanSummary({value}:{value:Progress|undefined}) {
   const detail=value?.result??value
   const pairs:[string,number|undefined][]=[
     ['已发现文件',detail?.files],['已扫描文件',detail?.processed],['新入库',detail?.inserted],
-    ['重复记录',detail?.duplicates],['文件未变化',detail?.unchanged],['跳过',detail?.skipped],
+    ['重复记录',detail?.duplicates],['补全记录',detail?.updated],['文件未变化',detail?.unchanged],['跳过',detail?.skipped],
     ['延后读取',detail?.deferred],['口径问题',detail?.issues],['源读取错误',detail?.errors],
   ]
   return <div className="diag-grid">{pairs.map(([name,val])=><span key={name}>{name}<strong>{val==null?'—':exact(val)}</strong></span>)}</div>
@@ -227,6 +249,8 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
   const [deletion,setDeletion]=useState<{count:number;fingerprint:string;filter:Filter}|null>(null)
   const [verifyText,setVerifyText]=useState('')
   const [scope,setScope]=useState<'filtered'|'all'>('filtered')
+  const [deleteScope,setDeleteScope]=useState<'filtered'|'all'>('filtered')
+  useEffect(()=>{setDeletion(null);setVerifyText('')},[deleteScope,filter,tab])
   const active=progress?.command==='scan'&&['start','progress','cancel'].includes(progress.type)
   const preferences=(value:Partial<Preferences>)=>void action('preferences',value)
   useEffect(()=>{
@@ -258,7 +282,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
       onClick={()=>setTab(key)}>{titles[index]}</button>)}</div>
     {tab==='sources'&&<div className="grid wide-left aligned-start">
       <div className="stack">
-        <Panel title="本地数据源" icon={Database}>
+        <Panel title="本地数据源">
           <DataTable rows={Object.entries(info.harnesses).flatMap(([key,label])=>{
             const rows=info.sources.filter(row=>row.harness===key)
             return rows.length?rows.map(row=>({key,label,row})):[{key,label,row:undefined} as {key:string;label:string;row:Config['sources'][number]|undefined}]
@@ -275,25 +299,29 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
             <select aria-label="要添加的 Harness" value={source} onChange={e=>setSource(e.target.value)}>
               {Object.entries(info.harnesses).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select>
             <input id="new-root" aria-label="本地数据源路径" placeholder="输入已知来源根目录" value={root} onChange={e=>setRoot(e.target.value)} required/>
-            <button type="button" onClick={()=>void action<string>('pickSource',{harness:source}).then(value=>{if(value)setRoot(value)})}><FolderOpen size={16}/>浏览</button>
+            <button type="button" onClick={()=>void action<string>('pickSource',{harness:source}).then(value=>{if(value)setRoot(value)})}><FolderOpen size={16}/>浏览目录</button>
+            {source==='opencode'&&<button type="button" onClick={()=>void action<string>('pickSource',{harness:source,file:true}).then(value=>{if(value)setRoot(value)})}>选择数据库</button>}
             <button className="primary" type="submit"><Plus size={15}/>添加来源</button>
           </form>
         </Panel>
-        <Panel title="非 Codex 来源覆盖" icon={Activity} className="source-coverage">
-          <div className="panel-body muted">发现按文件计数。解析按来源条目计数，显示最近一次实际解析的结果。入库按用量记录计数。</div>
-          <DataTable rows={['opencode','antigravity','dsh'].flatMap<{key:string;source?:Config['sources'][number]}>(key=>{
+        <Panel title="数据源覆盖" className="source-coverage">
+          <div className="panel-body muted">解析条目取最近一次实际读取的结果。Codex 的响应和快照分别统计，入库时去重。</div>
+          <DataTable rows={Object.keys(info.harnesses).flatMap<{key:string;source?:Config['sources'][number]}>(key=>{
             const sources=info.sources.filter(row=>row.harness===key)
             return sources.length?sources.map(source=>({key,source})):[{key,source:undefined}]
           })} columns={[
             {key:'source',label:'来源',cell:v=>info.harnesses[v.key]},
             {key:'found',label:'发现文件',numeric:true,cell:v=>v.source?.detail?.files??0},
-            {key:'parsed',label:'解析条目',numeric:true,cell:v=>v.source?.detail?.lastParsed?.parsed??0},
+            {key:'parsed',label:'解析条目',numeric:true,cell:v=>{
+              const last=v.source?.detail?.lastParsed
+              return !last||(v.key==='codex'&&!last.parsed&&last.inserted)?'—':exact(last.parsed)
+            }},
             {key:'imported',label:'入库（本次 / 累计）',numeric:true,cell:v=>`${v.source?.detail?.inserted??0} / ${v.source?.detail?.records??0}`},
             {key:'timing',label:'计时覆盖',cell:v=>{
               const d=v.source?.detail
               return `时间戳 ${d?.timestamps??0} · 轮次耗时 ${d?.turnDurations??0} · 请求耗时 / TTFT / 生成时长 ${d?.requestDurations??0} / ${d?.requestTTFT??0} / ${d?.generationDurations??0}`
             }},
-            {key:'reasons',label:'跳过原因',cell:v=>{
+            {key:'reasons',label:'口径与跳过原因',cell:v=>{
               const d=v.source?.detail
               const reasons={...d?.lastParsed?.reasons,...d?.reasons}
               if(!v.source)return '默认路径未发现可用来源'
@@ -303,7 +331,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
             }},
           ]}/>
         </Panel>
-        <Panel title="扫描与刷新" icon={RefreshCw} actions={active?
+        <Panel title="扫描与刷新" actions={active?
           <button onClick={()=>void action('cancelScan')} disabled={progress.type==='cancel'}><Square size={14}/>取消扫描</button>:
           <button onClick={scan} className="primary"><Play size={16}/>{scanned?.state==='cancelled'?'继续扫描':'立即扫描'}</button>}>
           {active&&<div className="thin-progress"/>}
@@ -314,7 +342,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
             <div>增量游标 <strong>每个批次与用量同事务提交</strong></div>
           </div>
         </Panel>
-        <Panel title="本地存储" icon={Database} actions={<button onClick={()=>setTab('backup')}>备份与恢复</button>}>
+        <Panel title="本地存储" actions={<button onClick={()=>setTab('backup')}>备份与恢复</button>}>
           <div className="panel-body setting-list">
             <div>自有 SQLite <strong className="path">{info.test?'独立测试数据库':info.storage}</strong></div>
             <div>主库大小 <strong>{exact(info.stats.bytes/(1024*1024))} MB</strong></div>
@@ -323,7 +351,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
         </Panel>
       </div>
       <div className="stack">
-        <Panel title="采集诊断" icon={Activity} actions={<button onClick={()=>setTab('diagnostic')}>查看明细</button>}>
+        <Panel title="采集诊断" actions={<button onClick={()=>setTab('diagnostic')}>查看明细</button>}>
           <ScanSummary value={currentProgress??undefined}/>
           <div className="panel-body setting-list">
             <div>采集状态 <strong>{active?(progress.type==='cancel'?'取消中':`扫描中 · ${zh(progress.harness)}`):scanned?zh(scanned.state):'等待首次扫描'}</strong></div>
@@ -333,60 +361,63 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
             <div>最早用量 <strong>{timeLabel(info.stats.first,info.preferences.zone,true)}</strong></div>
           </div>
         </Panel>
-        <Panel title="显示与隐私" icon={ShieldCheck} actions={<button onClick={()=>setTab('display')}>调整</button>}>
+        <Panel title="显示与隐私" actions={<button onClick={()=>setTab('display')}>调整</button>}>
           <div className="panel-body setting-list"><div>语言 <strong>{info.preferences.language==='en-US'?'English':'简体中文'}</strong></div>
             <div>时区 <strong>{info.preferences.zone}</strong></div><div>项目表示 <strong>本地别名</strong></div>
-            <div>外部网络 <strong>官方定价与公开汇率</strong></div><div>采集内容 <strong>离线读取用量元数据</strong></div>
+            <div>外部网络 <strong>{info.preferences.allowNetwork?'官方定价与公开汇率':'联网查询已关闭'}</strong></div><div>采集内容 <strong>离线读取用量元数据</strong></div>
           </div>
         </Panel>
       </div>
     </div>}
     {tab==='diagnostic'&&<>
       <div className="grid">
-        <Panel title="最新扫描结果" icon={Activity}><ScanSummary value={currentProgress??undefined}/></Panel>
-        <Panel title="本机结构诊断" icon={ShieldCheck} actions={<button onClick={()=>void action<Record<string,unknown>>('diagnostic').then(r=>{if(r)setDiagnostic(r)})}>运行诊断</button>}>
+        <Panel title="最新扫描结果"><ScanSummary value={currentProgress??undefined}/></Panel>
+        <Panel title="本机结构诊断" actions={<button onClick={()=>void action<Record<string,unknown>>('diagnostic').then(r=>{if(r)setDiagnostic(r)})}>运行诊断</button>}>
           {diagnostic?<pre className="diagnostic-output">{JSON.stringify(diagnostic,null,2)}</pre>:<div className="table-blank">显示格式、字段类型和计数</div>}
         </Panel>
       </div>
       <div className="grid">
-        <Panel title="最近扫描" icon={History}><DataTable rows={scans} rowKey={row=>String(row.id)} columns={[
+        <Panel title="最近扫描"><DataTable rows={scans} rowKey={row=>String(row.id)} columns={[
           {key:'time',label:'开始',cell:r=>timeLabel(r.started,info.preferences.zone,true)},
           {key:'state',label:'状态',cell:r=>zh(r.state)},
           {key:'new',label:'新入库',numeric:true,cell:r=>exact(r.detail.inserted)},
           {key:'error',label:'错误',numeric:true,cell:r=>exact(r.detail.errors)}]}/></Panel>
-        <Panel title="累计诊断事项" icon={Activity}><DataTable rows={issues} rowKey={row=>row.code} columns={[
-          {key:'code',label:'事项',cell:r=>r.code},{key:'n',label:'数量',numeric:true,cell:r=>r.n},
+        <Panel title="累计诊断事项"><DataTable rows={issues} rowKey={row=>row.code} columns={[
+          {key:'code',label:'事项',cell:r=><span className="group-label" title={r.code}>{skips[r.code]??zh(r.code)}</span>},{key:'n',label:'数量',numeric:true,cell:r=>r.n},
           {key:'last',label:'最近发现',cell:r=>timeLabel(r.last,info.preferences.zone,true)}]}/></Panel>
       </div>
     </>}
     {tab==='backup'&&<div className="grid">
-      <Panel title="备份自有数据库" icon={Database} actions={<button className="primary" onClick={()=>void action('backup')}><Save size={15}/>创建备份</button>}>
-        <div className="panel-body">备份包含用量记录、设置、费率和本地名称映射。数据库文件应存放在可信的本地目录。</div>
+      <Panel title="备份自有数据库" actions={<button className="primary" onClick={()=>void action('backup')}><Save size={15}/>创建备份</button>}>
+        <div className="panel-body">备份含用量、来源路径、订阅、费率、设置和别名。文件未加密，请保存在可信位置。</div>
       </Panel>
-      <Panel title="恢复备份" icon={History} actions={<button onClick={()=>setRestore(!restore)}>{restore?'取消':'准备恢复'}</button>}>
+      <Panel title="恢复备份" actions={<button onClick={()=>setRestore(!restore)}>{restore?'取消':'准备恢复'}</button>}>
         <div className="panel-body">恢复会替换当前自有数据库的内容。应用会先校验备份并保存当前数据库的恢复副本。
           {restore&&<button className="danger" onClick={()=>void action('restore').then(value=>{if(value)setRestore(false)})}>选择备份并恢复</button>}</div>
       </Panel>
     </div>}
     {tab==='export'&&<div className="grid">
-      <Panel title="用量导出" icon={Download}>
+      <Panel title="用量导出">
         <div className="panel-body inline-form"><select aria-label="导出范围" value={scope} onChange={e=>setScope(e.target.value as typeof scope)}>
           <option value="filtered">当前全局筛选</option><option value="all">全部用量历史</option></select>
           <button onClick={()=>void action('export',{format:'json',filter:scope==='all'?{preset:'all',zone:filter.zone}:filter})}>导出 JSON</button>
           <button onClick={()=>void action('export',{format:'csv',filter:scope==='all'?{preset:'all',zone:filter.zone}:filter})}>导出 CSV</button>
         </div>
       </Panel>
-      <Panel title="历史管理" icon={Database}>
+      <Panel title="历史管理">
         <div className="panel-body setting-list">
           <div><span>重解析现有来源</span><button onClick={()=>void action('reparse')}>核对并重解析</button></div>
           {info.lastReparse&&<div>上次重解析<strong>更新 {exact(info.lastReparse.proven)} · 保留缺源 {exact(info.lastReparse.retained)} · 源错误 {exact(info.lastReparse.sourceErrors)}</strong></div>}
-          <p>删除以当前全局筛选或全部范围进行。应用保留扫描游标。</p>
+          <p>删除只影响用量记录。订阅、独立轮次计时和扫描游标会保留。已删除记录不会通过重扫恢复。</p>
+          <label>删除范围 <select value={deleteScope} onChange={e=>setDeleteScope(e.target.value as typeof deleteScope)}>
+            <option value="filtered">当前全局筛选</option><option value="all">全部用量历史</option>
+          </select></label>
           <button onClick={()=>{
-            const pick:Filter=scope==='all'?{preset:'all',zone:filter.zone,granularity:filter.granularity,
+            const pick:Filter=deleteScope==='all'?{preset:'all',zone:filter.zone,granularity:filter.granularity,
               unit:filter.unit,bucketSize:filter.bucketSize,weekStart:filter.weekStart}:filter
             void action<{count:number;fingerprint:string}>('historyPreview',{filter:pick}).then(data=>{if(data){setDeletion({...data,filter:pick});setVerifyText('')}})
           }}>预览删除范围</button>
-          {deletion&&<div className="danger-zone"><p>此范围有 {exact(deletion.count)} 条记录。输入「删除」确认。</p>
+          {deletion&&<div className="danger-zone"><p><strong>{deleteScope==='all'?'全部用量历史':'当前全局筛选'}</strong> · 此范围有 {exact(deletion.count)} 条记录。输入「删除」确认。</p>
             <input aria-label="删除确认" value={verifyText} onChange={e=>setVerifyText(e.target.value)}/>
             <button className="danger" disabled={verifyText!=='删除'||!deletion.count} onClick={()=>void action('historyDelete',deletion).then(value=>{if(value!=null)setDeletion(null)})}>删除已预览历史</button>
             <button onClick={()=>setDeletion(null)}>取消</button></div>}
@@ -394,7 +425,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
       </Panel>
     </div>}
     {tab==='display'&&<div className="grid">
-      <Panel title="时间与显示" icon={Settings}>
+      <Panel title="时间与显示">
         <div className="panel-body setting-list">
           <label>界面语言 <select value={info.preferences.language}
             onChange={e=>preferences({language:e.target.value as Preferences['language']})}>
@@ -410,7 +441,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
             <option value="full">完整整数</option><option value="compact">紧凑单位</option></select></label>
         </div>
       </Panel>
-      <Panel title="界面主题" icon={Layers}>
+      <Panel title="界面主题">
         <div className="panel-body theme-settings">
           <fieldset><legend>外观模式</legend>
             {(Object.entries(appearances) as [Preferences['appearance'],string][]).map(([id,label])=>
@@ -424,9 +455,12 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
           </fieldset>
         </div>
       </Panel>
-      <Panel title="应用与隐私" icon={ShieldCheck}>
+      <Panel title="应用与隐私">
         <div className="panel-body setting-list"><div>版本 <strong>v{info.version}</strong></div><div>统计库 <strong>SQLite</strong></div>
-          <div>采集权限 <strong>只读</strong></div><div>遥测 <strong>未集成</strong></div><div>价格更新 <strong>手动导入</strong></div>
+          <div>采集权限 <strong>只读</strong></div><div>遥测 <strong>未集成</strong></div>
+          <label>允许查询公开价格与汇率 <input type="checkbox" checked={info.preferences.allowNetwork}
+            onChange={e=>preferences({allowNetwork:e.target.checked})}/></label>
+          <p className="muted">开启后，模型价格由你手动检查。显示外币订阅时自动获取公开汇率。关闭后只用本地费率和已有汇率缓存。</p>
         </div>
       </Panel>
     </div>}

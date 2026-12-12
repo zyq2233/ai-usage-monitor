@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { setImmediate as yieldWorker } from 'node:timers/promises';
+import manifest from '../package.json' with { type: 'json' };
 import { canonicalRoot, candidates, discover, rootPresent } from './discovery.mjs';
 import { alias, HARNESS, json, parse } from './model.mjs';
 import { anchor, compressed, fileExists, fileKey, fileStamp, lines } from './files.mjs';
@@ -12,7 +13,10 @@ import { openSourceDb } from './probe.mjs';
 import { createCodexTurnWriter, createWriter, getSetting, readCursor, saveCursor, sourceList, transaction, upsertSource } from './storage.mjs';
 
 const BATCH = 512;
-const empty = () => ({ files:0, processed:0, unchanged:0, parsed:0, inserted:0, duplicates:0, skipped:0, errors:0, issues:0, deferred:0 });
+// Codex and DSH use integer counters. Avoid visiting every field and text payload
+// with a reviver unless the line could contain an integer outside Number's safe range.
+const parseEvent = text => /\d{16}/.test(text) ? parse(text) : JSON.parse(text);
+const empty = () => ({ files:0, processed:0, unchanged:0, parsed:0, inserted:0, updated:0, duplicates:0, skipped:0, errors:0, issues:0, deferred:0 });
 function safeError(error) {
   if (['EACCES','EPERM','SQLITE_PERM','SQLITE_READONLY'].includes(error.code)) return 'source_permission';
   if (['ENOENT','ENOTDIR'].includes(error.code)) return 'source_missing';
@@ -28,13 +32,13 @@ function seedBoundary(path,size) {
     const first = iterator.next();
     if (first.done) return null;
     let header;
-    try { header = parse(first.value.text); } catch { return null; }
+    try { header = parseEvent(first.value.text); } catch { return null; }
     if (header?.isSeeded !== true) return null;
     let cut = null;
     for (const line of iterator) {
       if (!line.text.includes('session/end-seed')) continue;
       let event;
-      try { event = parse(line.text); } catch { continue; }
+      try { event = parseEvent(line.text); } catch { continue; }
       if (event?.type === 'session/end-seed' && event?.data?.inherited === true) cut = line.at;
     }
     return cut;
@@ -46,7 +50,9 @@ function writer(db,source,key,counts,reasons) {
   const reason = (code,n=1) => { if(n) reasons[code] = (reasons[code] ?? 0) + n; };
   return {
     row(value) {
-      if (storage.row(value)) counts.inserted++;
+      const result=storage.row(value);
+      if (result==='updated') counts.updated++;
+      else if (result) counts.inserted++;
       else { counts.duplicates++; reason('existing_or_suppressed'); }
     },
     turn:source.harness === 'codex' ? createCodexTurnWriter(db,source) : undefined,
@@ -89,7 +95,7 @@ async function scanJsonl(db,source,path,key,counts,control) {
           offset = line.end;
           if (!line.text) continue;
           let event;
-          try { event = parse(line.text); }
+          try { event = parseEvent(line.text); }
           catch { counts.skipped++; sourceWrite.issue('invalid_json_line',line.at); continue; }
           parseLine(event,state,{path,loc:line.at,write:sourceWrite});
         }
@@ -189,7 +195,7 @@ export async function scan(db,{ auto = true, only = null, cancelled = () => fals
       }};
       let status = 'available';
       try {
-        const files = discover(harness,root,!entry.automatic || Boolean(process.env.ANTIGRAVITY_DATA_DIR));
+        const files = discover(harness,root,!entry.automatic);
         counts.files = files.length;
         control.notify();
         let hasSchema = false;
@@ -231,6 +237,9 @@ export async function scan(db,{ auto = true, only = null, cancelled = () => fals
         count(at) AS timestamps,count(CASE WHEN grain='turn' THEN duration END) AS turnDurations,
         count(CASE WHEN grain='request' AND basis<>'message_usage' THEN duration END) AS requestDurations,
         count(ttft) AS requestTTFT,count(generation_ms) AS generationDurations FROM usage WHERE source=?`).get(entry.id);
+      if (harness==='codex') {
+        coverage.turnDurations=db.prepare('SELECT count(duration) AS n FROM codex_turns WHERE source=?').get(entry.id).n;
+      }
       if (!counts.files) reasons[status === 'not_found' ? 'no_candidates' : status] = 1;
       if (counts.unchanged) reasons.unchanged = counts.unchanged;
       if (counts.deferred) reasons.deferred = counts.deferred;
@@ -238,8 +247,10 @@ export async function scan(db,{ auto = true, only = null, cancelled = () => fals
       const lastParsed = (status==='cancelled' || (counts.files && counts.files === counts.unchanged)) && entry.detail?.lastParsed
         ? entry.detail.lastParsed : {parsed:counts.parsed,inserted:counts.inserted,reasons};
       const report = { ...counts, ...coverage, schemas:schemas.size ? [...schemas] : entry.detail?.schemas ?? [],
-        issues:[...issues], reasons,...(status==='cancelled' && !entry.detail?.lastParsed ? {} : {lastParsed}),adapter:'2.0.2' };
-      db.prepare('UPDATE sources SET status=?,checked=?,detail=? WHERE id=?').run(status,Date.now(),json(report),entry.id);
+        issueCount:counts.issues, issues:[...issues], reasons,
+        ...(status==='cancelled' && !entry.detail?.lastParsed ? {} : {lastParsed}),adapter:manifest.version };
+      db.prepare("UPDATE sources SET status=CASE WHEN enabled THEN ? ELSE 'disabled' END,checked=?,detail=? WHERE id=?")
+        .run(status,Date.now(),json(report),entry.id);
       diagnostics.push({harness,status,...report});
     }
     const state = cancelled() ? 'cancelled' : totals.errors || totals.issues || totals.skipped || totals.deferred ? 'partial' : 'done';
@@ -264,7 +275,7 @@ export async function backfillCodexTurns(db,{ auto = true, progress = () => {}, 
   const seen = new Set();
   for (const source of sourceList(db,true).filter(item=>item.harness==='codex' && item.enabled)) {
     let files;
-    try { files=discover('codex',source.root); }
+    try { files=discover('codex',source.root,!source.automatic); }
     catch (error) { skip(safeError(error)); continue; }
     const save = createCodexTurnWriter(db,source);
     for (const path of files) {
@@ -291,7 +302,7 @@ export async function backfillCodexTurns(db,{ auto = true, progress = () => {}, 
           if (!line.text) continue;
           if (/session_meta|thread\.started|turn_context|thread_settings_applied|item_completed|token_(?:usage_record|count)|(?:task|turn)_(?:started|complete|aborted)/.test(line.text)) {
             let event;
-            try { event=parse(line.text); } catch { skip('invalid_json_line'); continue; }
+            try { event=parseEvent(line.text); } catch { skip('invalid_json_line'); continue; }
             codexLine(event,state,{path,loc:line.at,write});
           } else state.ordinal=(state.ordinal??-1)+1;
           if (++read % 4096 === 0) {

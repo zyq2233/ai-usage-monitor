@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session } =
 const { Worker } = require('node:worker_threads');
 const { join, resolve, isAbsolute } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const { mkdirSync, statSync, readFileSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 app.setAppUserModelId('local.aiusagemonitor.desktop');
 
@@ -24,7 +24,7 @@ app.commandLine.appendSwitch('no-pings');
 let window, reader, collector, runningScan, timer, busyMaintenance;
 let officialPreview, priceNetwork, checkingPrices = false;
 let exchangeNetwork, exchangePending, lastExchangeAttempt;
-let language = 'zh-CN';
+let language = 'zh-CN', allowNetwork = false;
 const workerPath = join(__dirname,'../core/worker.mjs');
 const dbPath = join(dataRoot,'usage.sqlite');
 const pages = {
@@ -32,7 +32,7 @@ const pages = {
   'en-US':join(__dirname,'../dist/en/index.html'),
 };
 const pageURLs = new Set(Object.values(pages).map(file=>pathToFileURL(file).href));
-const readCommands = new Set(['config','dashboard','records','record','sessionList','diagnostic','recentScans','issues','rates','pricePreview',
+const readCommands = new Set(['config','dashboard','records','record','sessionList','turnPage','diagnostic','recentScans','issues','rates','pricePreview',
   'calculate','historyPreview','readView','currencies']);
 const writeCommands = new Set(['source','toggleSource','preferences','priceSave','payment','paymentEdit','paymentDelete','historyDelete','rename','lastView']);
 
@@ -78,9 +78,10 @@ function planRefresh(prefs) {
   },prefs.refresh*1000);
 }
 
-const windowBackground=prefs=>prefs.appearance==='light'||prefs.appearance==='system'&&!nativeTheme.shouldUseDarkColors?'#f2f5fa':'#0a0d16';
+const windowBackground=prefs=>prefs.appearance==='light'||prefs.appearance==='system'&&!nativeTheme.shouldUseDarkColors?'#f7f8fa':'#151619';
 
 function applyPreferences(prefs) {
+  allowNetwork=prefs.allowNetwork===true;
   planRefresh(prefs);
   window?.setBackgroundColor(windowBackground(prefs));
   if (prefs.language===language) return;
@@ -176,10 +177,11 @@ function filters(format) {
 }
 async function pick(command, input = {}) {
   if (command === 'pickSource') {
-    const props = input.harness==='opencode' ? ['openFile','openDirectory'] : ['openDirectory'];
+    const file = input.harness==='opencode' && input.file===true;
+    const props = file ? ['openFile'] : ['openDirectory'];
     const choice = await dialog.showOpenDialog(window,{ properties:props,
       title:language==='en-US'?'Choose a local data source':'选择本地数据源',
-      ...(input.harness === 'opencode' ? {filters:[{name:'SQLite',extensions:['db','sqlite','sqlite3']}]} : {}) });
+      ...(file ? {filters:[{name:'SQLite',extensions:['db','sqlite','sqlite3']}]} : {}) });
     return choice.canceled ? null : choice.filePaths[0];
   }
   if (command === 'restore' || command === 'priceImport') {
@@ -187,11 +189,11 @@ async function pick(command, input = {}) {
     const choice = await dialog.showOpenDialog(window,{properties:['openFile'],filters:filters(format)});
     if (choice.canceled) return null;
     if (command === 'restore') return managed('restore',{path:choice.filePaths[0]});
+    if (statSync(choice.filePaths[0]).size > 8*1024*1024) throw new Error('invalid_rate_import');
     const raw = readFileSync(choice.filePaths[0],{encoding:'utf8'});
-    if (raw.length > 8*1024*1024) throw new Error('invalid_rate_import');
     let doc;
     try { doc = JSON.parse(raw); } catch { throw new Error('invalid_rate_import'); }
-    const rules = Array.isArray(doc) ? doc : doc.rules;
+    const rules = Array.isArray(doc) ? doc : doc?.rules;
     return {rules,preview:await reader.call('pricePreview',{rules})};
   }
   const format = command==='backup' ? 'sqlite' : command==='priceExport' ? 'json' : input.format;
@@ -227,6 +229,7 @@ function setupIpc() {
     }
     if (['pickSource','restore','priceImport','priceExport','backup','export'].includes(command)) return pick(command,input);
     if (['reparse','revalue','timingBackfill'].includes(command)) return managed(command,input);
+    if (!allowNetwork && (command==='officialPriceCheck'||command==='exchangeRefresh')) throw new Error('network_disabled');
     if (command === 'officialPriceCheck') return officialPriceCheck();
     if (command === 'officialPriceConfirm') return officialPriceConfirm(input);
     if (command === 'exchangeRefresh') return refreshExchange(input?.force===true);
@@ -244,6 +247,7 @@ async function open() {
   reader = createClient();
   const boot = await reader.call('config');
   language = boot.preferences.language;
+  allowNetwork=boot.preferences.allowNetwork===true;
   collector = createClient();
   window = new BrowserWindow({
     width:Number(arg('--width')) || 1672, height:Number(arg('--height')) || 941, minWidth:880, minHeight:590,

@@ -23,13 +23,13 @@ const app=await _electron.launch({executablePath,args,cwd:packaged?dirname(execu
 try {
   const window=await app.firstWindow();
   const navigate=name=>window.getByRole('navigation',{name:'页面导航'}).getByRole('button',{name,exact:true}).click();
-  await window.getByRole('heading',{name:'用量趋势',exact:true}).waitFor();
+  await window.getByRole('heading',{name:'还没有用量记录',exact:true}).waitFor();
   await navigate('设置');
   await window.getByRole('button',{name:'立即扫描'}).click();
   await window.getByRole('button',{name:'取消扫描'}).waitFor();
   const navStart=performance.now();
   await navigate('总览');
-  await window.getByRole('heading',{name:'用量趋势',exact:true}).waitFor();
+  await window.locator('main.page-overview[aria-busy=false] .source-panel').waitFor();
   const whileScanning=Math.round(performance.now()-navStart);
   await navigate('设置');
   await window.getByRole('button',{name:'取消扫描'}).waitFor();

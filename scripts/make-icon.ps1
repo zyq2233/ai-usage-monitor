@@ -23,26 +23,22 @@ $art = [System.Drawing.Bitmap]::new(1024,1024)
 $graphics = [System.Drawing.Graphics]::FromImage($art)
 $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 $graphics.ScaleTransform(4,4)
-$tile = RoundedPath 12 12 232 55
-$brush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
-  [System.Drawing.PointF]::new(20,15), [System.Drawing.PointF]::new(229,243),
-  (Color '#34226A'), (Color '#12122C'))
-$graphics.FillPath($brush,$tile)
-$rim = Stroke '#7857C3' 3
-$graphics.DrawPath($rim,$tile)
-$grid = Stroke '#51407C' 5
-$graphics.DrawLine($grid,55,190,199,190)
-$graphics.DrawLine($grid,55,190,55,70)
-$signal = Stroke '#C5ADFF' 15
-$points = [System.Drawing.PointF[]]@(
-  [System.Drawing.PointF]::new(56,147),[System.Drawing.PointF]::new(88,147),
-  [System.Drawing.PointF]::new(113,104),[System.Drawing.PointF]::new(139,160),
-  [System.Drawing.PointF]::new(173,89),[System.Drawing.PointF]::new(199,89)
-)
-$graphics.DrawLines($signal,$points)
-$dot = [System.Drawing.SolidBrush]::new((Color '#52E3CF'))
-$graphics.FillEllipse($dot,188,78,22,22)
-foreach($item in @($dot,$signal,$grid,$rim,$brush,$tile,$graphics)) {$item.Dispose()}
+# Draw in vector coordinates at 4x. The three forward-leaning strokes share a
+# baseline. The detached point on the last stroke marks the current reading.
+$tile = RoundedPath 7 7 242 58
+$background = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
+  [System.Drawing.PointF]::new(0,0), [System.Drawing.PointF]::new(80,300),
+  (Color '#FF914C'), (Color '#E93A1E'))
+$graphics.FillPath($background,$tile)
+$edge = Stroke '#FF925A' 1
+$graphics.DrawPath($edge,$tile)
+$white = Stroke '#FFFDF7' 31
+$graphics.DrawLine($white,57,184,79,119)
+$graphics.DrawLine($white,109,184,149,66)
+$graphics.DrawLine($white,161,184,182,122)
+$point = [System.Drawing.SolidBrush]::new((Color '#FFF1B0'))
+$graphics.FillEllipse($point,182,62,32,32)
+foreach($item in @($point,$white,$edge,$tile,$background,$graphics)) { $item.Dispose() }
 
 $frames = foreach($size in @(16,20,24,32,40,48,64,128,256)){
   $image = [System.Drawing.Bitmap]::new($size,$size)

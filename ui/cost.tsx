@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Download } from 'lucide-react'
+import { uiLocale } from './locale'
+import { Cards, DataTable, Donut, Panel, TimePlot, openButton } from './components'
+import { exact, moneyLabel, percent, shortMoney, timeLabel, zh, invoke, type Money, type Payment } from './types'
+import type { PageProps } from './dataViews'
+
+const currencyNames=new Intl.DisplayNames([uiLocale],{type:'currency'})
+const chineseNames=new Intl.DisplayNames(['zh-CN'],{type:'currency'})
+const displayCode=(code:string)=>code+' · '+currencyNames.of(code)
+const currencyMatch=(codes:string[],value:string)=>codes.find(code=>
+  code===value.trim().toUpperCase()||currencyNames.of(code)?.toLowerCase()===value.trim().toLowerCase()||chineseNames.of(code)===value.trim())
+const usdCents=(value:bigint)=>'USD '+Intl.NumberFormat('en-US').format(value/100n)+'.'+String(value%100n).padStart(2,'0')
+
+function CurrencyField({codes,input,onInput}:{codes:string[];input:string;onInput:(value:string)=>void}) {
+  const [expanded,setExpanded]=useState(false)
+  const [index,setIndex]=useState(-1)
+  const query=input.trim().toLowerCase()
+  const options=codes.filter(code=>!query||displayCode(code).toLowerCase().includes(query)||chineseNames.of(code)?.includes(query))
+  const choose=(code:string)=>{onInput(code);setExpanded(false);setIndex(-1)}
+  return <div className="currency-field">
+    <label>支付币种<input name="currency" value={input} placeholder="输入 JPY 或日元" required autoComplete="off"
+      role="combobox" aria-autocomplete="list" aria-controls="payment-currencies" aria-expanded={expanded}
+      aria-activedescendant={expanded&&options[index]?'currency-'+options[index]:undefined}
+      onFocus={event=>{event.currentTarget.select();setExpanded(true)}} onBlur={()=>setExpanded(false)}
+      onChange={event=>{event.currentTarget.setCustomValidity('');onInput(event.target.value);setExpanded(true);setIndex(-1)}}
+      onKeyDown={event=>{
+        if(event.nativeEvent.isComposing)return
+        if(event.key==='Escape'){event.stopPropagation();setExpanded(false);return}
+        if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+          event.preventDefault();setExpanded(true)
+          const next=event.key==='ArrowDown'?Math.min(index+1,options.length-1):Math.max(0,index-1)
+          setIndex(next)
+          if(options[next])document.getElementById('currency-'+options[next])?.scrollIntoView({block:'nearest'})
+        }
+        if(event.key==='Enter'&&expanded&&options.length){
+          event.preventDefault();choose(options[index<0?0:index])
+        }
+      }}/></label>
+    {expanded&&<div role="listbox" id="payment-currencies" aria-label="匹配币种" className="currency-options"
+      onMouseDown={event=>event.preventDefault()}>
+      {options.map((code,i)=><button type="button" role="option" aria-selected={i===index} key={code}
+        id={'currency-'+code} onClick={()=>choose(code)}>{displayCode(code)}</button>)}
+      {!options.length&&<span>未找到匹配币种</span>}
+    </div>}
+  </div>
+}
+
+export function CostPage({data,filter,action,go,change,info}:PageProps) {
+  const online=info.preferences.allowNetwork
+  const [kind,setKind]=useState<'reference'|'historical'|'reported'>('reference')
+  const currency='USD'
+  const [paymentCurrency,setPaymentCurrency]=useState('')
+  const [group,setGroup]=useState<'harness'|'model'|'project'>('model')
+  const [editing,setEditing]=useState<Payment|true|null>(null)
+  const [deleting,setDeleting]=useState<Payment|null>(null)
+  const [saving,setSaving]=useState(false)
+  const [codes,setCodes]=useState<string[]>([])
+  const [currencyInput,setCurrencyInput]=useState('USD')
+  const [fx,setFx]=useState<'updated'|'cached'|'unavailable'|'refreshing'|null>(null)
+  const tried=useRef(false)
+  useEffect(()=>{
+    let active=true
+    invoke<string[]>('currencies').then(value=>{if(active)setCodes(value)},()=>{})
+    return ()=>{active=false}
+  },[])
+  const refreshRates=useCallback((force=false)=>{
+    setFx('refreshing')
+    void action<{status:'updated'|'cached'|'unavailable'}>('exchangeRefresh',{force})
+      .then(value=>setFx(value?.status??'unavailable'))
+  },[action])
+  const hasForeign=data.payments.some(row=>row.currency!=='USD')
+  useEffect(()=>{
+    if(online&&hasForeign&&!tried.current){tried.current=true;refreshRates()}
+  },[online,hasForeign,refreshRates])
+  const availableCodes=[...new Set([...codes,'USD',...(editing&&editing!==true?[editing.currency]:[])])]
+  const beginEdit=(row:Payment|true)=>{
+    setEditing(row);setDeleting(null)
+    setCurrencyInput(row===true?paymentCurrency||'USD':row.currency)
+  }
+  const found=data.money.filter(row=>['reference','historical','reported'].includes(row.kind))
+  const paymentCurrencies=[...new Set(data.payments.map(row=>row.currency).concat(paymentCurrency||[]))].sort()
+  const visiblePayments=data.payments.filter(p=>!paymentCurrency||p.currency===paymentCurrency)
+  const included=visiblePayments.filter(p=>p.usdCents!=null)
+  const totalPaid=included.reduce((sum,p)=>sum+BigInt(p.usdCents??0),0n)
+  const excluded=visiblePayments.length-included.length
+  const estimate=(bucket:string)=>found.find(m=>m.kind===bucket&&m.currency===currency)
+  const amounts=(values:Money[])=>values.find(m=>m.kind===kind&&m.currency===currency)?.amount??null
+  const entries=(data.moneyGroups[group]??[]).flatMap(row=>amounts(row.values)!=null?[{...row,amount:amounts(row.values)}]:[])
+    .sort((a,b)=>Number(b.amount)-Number(a.amount))
+  const covered=found.find(row=>row.kind===kind&&row.currency===currency)?.records??0
+  const known=(key:string)=>found.find(row=>row.kind===key&&row.currency===currency)?.records??0
+  const buckets=data.costBuckets.filter(row=>row.kind.startsWith(kind+'/')&&row.currency===currency)
+  const submit=async(event:FormEvent<HTMLFormElement>)=>{
+    event.preventDefault()
+    const payment=Object.fromEntries(new FormData(event.currentTarget))
+    const code=currencyMatch(availableCodes,currencyInput)
+    if(!code){
+      const input=event.currentTarget.elements.namedItem('currency') as HTMLInputElement
+      input.setCustomValidity('请输入或选择有效的支付币种')
+      input.reportValidity()
+      return
+    }
+    payment.currency=code
+    setSaving(true)
+    const saved=await (editing===true?action('payment',payment):action('paymentEdit',{expected:editing,payment}))
+    setSaving(false)
+    if(saved)setEditing(null)
+  }
+  const day=(when:number)=>new Date(when).toISOString().slice(0,10)
+  return <>
+    <div className="sub-tabs">{(['reference','historical','reported'] as const).map(key=><button key={key}
+      className={kind===key?'active':''} onClick={()=>setKind(key)}>{zh(key)}</button>)}
+      <span className="muted">模型成本按 USD 显示</span>
+    </div>
+    <Cards cards={[
+      {label:'参考 API 等价值',value:shortMoney(estimate('reference')),fullValue:moneyLabel(estimate('reference')),note:`${known('reference')} 条记录 · 标准档参考`},
+      {label:'历史费率估算',value:shortMoney(estimate('historical')),fullValue:moneyLabel(estimate('historical')),note:`${known('historical')} 条覆盖`},
+      {label:'来源报告费用',value:shortMoney(estimate('reported')),fullValue:moneyLabel(estimate('reported')),note:`${known('reported')} 条覆盖`},
+      {label:'订阅支付 USD 合计',value:included.length?usdCents(totalPaid):'未记录',
+        note:included.length+' 笔已计入 · '+excluded+' 笔缺汇率'},
+      {label:'当前费用覆盖',value:data.summary.records?percent(100*covered/data.summary.records):'—',note:`${data.summary.records-covered} 条缺少适用费用`},
+    ]}/>
+    <div className="grid wide-left">
+      <Panel title={zh(kind)+'趋势'} actions={<button onClick={()=>void action('export',{format:'json',filter})}><Download size={14}/>导出估值明细</button>}>
+        <TimePlot rows={data.moneyTrend} filter={filter} series={[{name:currency,values:data.moneyTrend.map(r=>amounts(r.values)),kind:'bar'}]}
+          height={220} zoom empty="所选币种和口径暂无适用费用"/>
+      </Panel>
+      <Panel title="费用结构"><Donut entries={buckets.length?buckets.map(r=>({name:r.kind.endsWith('/input')?'非缓存输入':zh(r.kind.split('/')[1]),value:r.amount})):
+        entries.map(e=>({name:e.label,value:e.amount}))} height={205}
+        onPick={buckets.length?undefined:i=>go('records',{[group==='model'?'models':group]:group==='model'?[entries[i].key]:entries[i].key})}/></Panel>
+    </div>
+    <Panel title="订阅支付记录" className="payments-panel" actions={<>
+      <select aria-label="订阅支付币种筛选" value={paymentCurrency} onChange={e=>setPaymentCurrency(e.target.value)}>
+        <option value="">全部币种</option>
+        {paymentCurrencies.map(code=><option key={code} value={code}>{displayCode(code)}</option>)}</select>
+      <button disabled={!online||fx==='refreshing'} onClick={()=>refreshRates(true)}>{!online?'联网查询已关闭':fx==='refreshing'?'正在更新汇率…':'更新汇率'}</button>
+      <button className="primary" onClick={()=>beginEdit(true)}>记一笔支付</button></>}>
+      <div className="payment-caption">按日期显示整期支付，不随模型或项目筛选。</div>
+      {(hasForeign||fx)&&<div className="panel-body muted">
+        {!online?'当前仅使用已缓存的公开汇率。':fx==='unavailable'?'汇率暂不可用。已有汇率沿用上次成功值。':'USD 等值按最新可用公开汇率折算。'}
+        {excluded>0&&' '+excluded+' 笔缺少汇率，尚未计入美元合计。'}
+      </div>}
+      {editing&&<form key={editing===true?'new':editing.id} aria-label={editing===true?'新增订阅支付':'编辑订阅支付'} className="panel-body form-grid" onSubmit={e=>void submit(e)}>
+        <label>名称<input name="label" required maxLength={80} defaultValue={editing===true?'':editing.label}/></label>
+        <CurrencyField codes={availableCodes} input={currencyInput} onInput={setCurrencyInput}/>
+        <label>金额<input name="amount" inputMode="decimal" required defaultValue={editing===true?'':editing.amount}/></label>
+        <label>周期起始<input type="date" name="start" required defaultValue={editing===true?'':day(editing.start)}/></label>
+        <label>周期结束（不含）<input type="date" name="end" required defaultValue={editing===true?'':day(editing.end)}/></label>
+        <button type="button" onClick={()=>setEditing(null)} disabled={saving}>取消</button>
+        <button type="submit" className="primary" disabled={saving}>{editing===true?'保存支付':'保存修改'}</button>
+      </form>}
+      {deleting&&<div role="dialog" aria-label="确认删除订阅支付" aria-modal="false" className="panel-body danger-zone">
+        <p>{deleting.label} · {deleting.currency} {exact(deleting.amount)} · {day(deleting.start)} 至 {day(deleting.end)}（不含）</p>
+        <button onClick={()=>setDeleting(null)} disabled={saving}>取消</button>
+        <button className="danger" disabled={saving} onClick={async()=>{
+          setSaving(true);const removed=await action('paymentDelete',{expected:deleting});setSaving(false)
+          if(removed)setDeleting(null)
+        }}>确认删除该笔支付</button>
+      </div>}
+      <DataTable rows={visiblePayments} columns={[
+        {key:'label',label:'本地名称',cell:r=>r.label},{key:'start',label:'开始',cell:r=>day(r.start)},
+        {key:'end',label:'结束',cell:r=>day(r.end)},
+        {key:'amount',label:'原币金额',numeric:true,cell:r=>r.currency+' '+exact(r.amount)},
+        {key:'usd',label:'USD 等值',numeric:true,cell:r=>r.usdCents==null?'尚未计入':usdCents(BigInt(r.usdCents))},
+        {key:'fx',label:'汇率更新时间',cell:r=>r.currency==='USD'?'原币 USD':r.exchangeDate?
+          <span title={timeLabel(r.exchangeFetched,filter.zone,true)}>{r.exchangeDate} · {timeLabel(r.exchangeFetched,filter.zone)}</span>:'暂无可用汇率'},
+        {key:'actions',label:'操作',cell:r=><span className="inline-form">
+          <button onClick={()=>beginEdit(r)} aria-label={'编辑 '+r.label}>编辑</button>
+          <button onClick={()=>{setEditing(null);setDeleting(r)}} aria-label={'删除 '+r.label}>删除</button></span>}]} rowKey={r=>r.id}/>
+    </Panel>
+    <Panel title="费用明细" actions={<select aria-label="费用分组" value={group} onChange={e=>setGroup(e.target.value as typeof group)}>
+      <option value="model">按模型</option><option value="harness">按 Harness</option><option value="project">按项目</option></select>}>
+      <DataTable rows={entries} columns={[{key:'label',label:'分组',cell:r=>r.label},
+        {key:'amount',label:currency,numeric:true,cell:r=>r.amount??'—'}]}
+        onPick={r=>go('records',{[group==='model'?'models':group]:group==='model'?[r.key]:r.key})} rowKey={r=>r.key}/>
+    </Panel>
+    <Panel title="估值覆盖" actions={<button onClick={()=>void action('revalue',{filter})}>按本地费率重算</button>}>
+      <div className="panel-body inline-form">
+        <label>参考价快照日期 <input type="date" aria-label="参考价快照日期" value={filter.referenceAt?new Date(filter.referenceAt).toISOString().slice(0,10):''}
+          onChange={e=>change({referenceAt:e.target.value?Date.parse(e.target.value+'T23:59:59Z'):undefined})}/></label>
+        <span className="muted">留空采用当前有效的美元参考费率。订阅支付保留原币。</span>
+        {openButton('查看用量与费率依据',()=>go('records'))}
+        {openButton('查看未覆盖记录',()=>go('records',{unpriced:kind,currency}))}
+      </div>
+    </Panel>
+  </>
+}

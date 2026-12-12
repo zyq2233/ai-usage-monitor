@@ -1,7 +1,7 @@
 import { closeSync, openSync, unlinkSync, writeSync } from 'node:fs';
 import { addDecimal, decimal, decimalText, HARNESS, json } from './model.mjs';
-import { usdEstimates, priceIndex } from './pricing.mjs';
-import { bucketInterval, bucketer, localHours, previousRange, range } from './time.mjs';
+import { usdEstimates, usdAmounts, priceIndex } from './pricing.mjs';
+import { bucketInterval, bucketer, dateKeyAt, localWeekHours, previousRange, range } from './time.mjs';
 import { bigRows, bigStatement, getSetting } from './storage.mjs';
 import { paymentExchange } from './exchange-rates.mjs';
 
@@ -76,13 +76,13 @@ export function selected(input = {}, period = range(input)) {
 }
 
 const fields = `id,harness,source,file,session,project,at,start,time_basis,grain,status,provider,model,tier,effort,schema,
-  version,basis,input,output,cache_read,cache_write,reasoning,source_total,total,fields,duration,ttft,reported,currency,write_mode,loc`;
+  version,basis,input,output,cache_read,cache_write,reasoning,source_total,total,fields,duration,ttft,generation_ms,reported,currency,write_mode,loc`;
 const aggFields = `at,start,time_basis,session,project,harness,grain,status,provider,model,tier,effort,input,output,cache_read,cache_write,
   reasoning,total,duration,ttft,generation_ms,basis,reported,currency,write_mode`;
 
 function rowDetails(row,index,referenceAt) {
   const out = { ...row, at:toNum(row.at), start:toNum(row.start), loc:toNum(row.loc),
-    duration:toNum(row.duration), ttft:toNum(row.ttft), fields:JSON.parse(row.fields),
+    duration:toNum(row.duration), ttft:toNum(row.ttft), generation_ms:toNum(row.generation_ms), fields:JSON.parse(row.fields),
     historical:usdEstimates(index,row,'historical'), reference:usdEstimates(index,row,'reference',referenceAt),
   };
   return out;
@@ -121,7 +121,7 @@ export function records(db,input = {}) {
 
 export function isValued(index,row,kind,referenceAt,currency) {
   if (kind==='reported') return row.reported!=null && row.currency && (!currency || row.currency===currency);
-  return usdEstimates(index,row,kind,referenceAt).some(estimate=>!currency || estimate.currency===currency);
+  return usdAmounts(index,row,kind,referenceAt).some(estimate=>!currency || estimate.currency===currency);
 }
 
 function metric(row) {
@@ -187,22 +187,21 @@ function finishMetric(value) {
     outputRate:ratio(pairedOutput,pairedInput+pairedOutput), outputRateSamples:pairedCache };
 }
 
-const signed = value => value?.startsWith('-') ? (() => { const [n,s] = decimal(value.slice(1)); return [-n,s]; })() : decimal(value);
 const balanced = () => ({});
 function balance(totals,kind,currency,amount) {
   if (!currency || amount == null) return;
   const key = kind+':'+currency;
   const current = totals[key] ??= {kind,currency,value:[0n,0],records:0};
-  current.value = addDecimal(current.value,signed(amount));
+  current.value = addDecimal(current.value,amount);
   current.records++;
 }
 const finishBalance = totals => Object.values(totals).map(({value,...rest})=>({...rest,amount:decimalText(value)}));
 
 function valueRow(index,row,referenceAt) {
   const result = [];
-  if (row.reported != null && row.currency) result.push({kind:'reported',currency:row.currency,amount:row.reported});
+  if (row.reported != null && row.currency) result.push({kind:'reported',currency:row.currency,amount:decimal(row.reported)});
   for (const kind of ['historical','reference']) {
-    for (const v of usdEstimates(index,row,kind,referenceAt)) {
+    for (const v of usdAmounts(index,row,kind,referenceAt)) {
       result.push({kind,...v});
       if (v.savings != null) result.push({kind:kind+'Savings',currency:v.currency,amount:v.savings});
     }
@@ -268,6 +267,17 @@ function finishPerformance(group) {
 const codexTimingRows = `(SELECT *, 'codex' AS harness, 'turn' AS grain, 'codex_turn_pair' AS time_basis,
   at AS start,NULL AS cache_read,NULL AS cache_write FROM codex_turns)`;
 
+export function turnPage(db,input) {
+  const {sql,params}=selected(input);
+  if (['historical','reference','reported'].includes(input.unpriced)) return [];
+  const sort = ['duration','turn_ttft','output_tps'].includes(input.sort) ? input.sort : 'at';
+  const page = Math.max(0,Math.min(1000000,Math.trunc(input.page)||0));
+  return db.prepare(`SELECT id,at,session,model,status,duration,turn_ttft,tps_reason,
+    CASE WHEN output_ms>0 THEN 1000.0*output_tokens/output_ms END AS output_tps
+    FROM ${codexTimingRows}${sql} ORDER BY ${sort} DESC NULLS LAST, id LIMIT 20 OFFSET ?`)
+    .all(...params,page*20);
+}
+
 function familyOf(model,en) {
   const family = /(?:^|[-_.])(astra|sol|terra|luna)(?:$|[-_.])/i.exec(model ?? '')?.[1].toLowerCase();
   return family ? family[0].toUpperCase()+family.slice(1) : en?'Other / ungrouped':'其他／未分组';
@@ -322,8 +332,10 @@ function rollups(db,sql,params,groups,bucket,hours,detail) {
   }
 }
 
+const timingFields='(duration IS NOT NULL OR ttft IS NOT NULL OR generation_ms IS NOT NULL)';
+const withClause=(sql,condition)=>sql?sql+' AND '+condition:' WHERE '+condition;
 function intersects(db,sql,params,predicate,extra=[]) {
-  const where=sql?sql+' AND '+predicate:' WHERE '+predicate;
+  const where=withClause(sql,predicate);
   return Boolean(db.prepare('SELECT 1 FROM usage'+where+' LIMIT 1').get(...params,...extra));
 }
 
@@ -331,9 +343,9 @@ export function dashboard(db,input = {},progress = null) {
   const en=englishUI(db);
   const {sql,params,period} = selected(input);
   const bucket = bucketer(input,period.zone);
-  const hours = localHours(period.zone);
+  const hours = localWeekHours(period.zone);
   const detail = input.view ?? 'overview';
-  const compare = detail === 'usage';
+  const compare = (detail === 'usage' || detail === 'overview') && input.bucketAt == null;
   const wantsCost = ['overview','cache','cost'].includes(detail);
   const wantsPerf = ['overview','performance'].includes(detail);
   const drilled = ['historical','reference','reported'].includes(input.unpriced);
@@ -342,14 +354,16 @@ export function dashboard(db,input = {},progress = null) {
   const summary = metric(), baskets = {}, labels = new Map(), trend = new Map(), money = balanced();
   const costBuckets = balanced();
   const moneyTrend = new Map(), moneyGroups = {}, perf = perfContainer(), perfTrend = new Map();
-  const modelTrend = new Map(), cacheBands = new Map(), performanceModels = new Map();
+  const modelTrend = new Map(), cacheBands = new Map(), performanceModels = new Map(), activity = new Map();
+  labels.set('unknown',en?'Unknown':'未知');
   const modelKeys = new Map();
   const activeGroups = groupsForView[detail] ?? groupsForView.overview;
-  const hasPerformance=wantsPerf && intersects(db,sql,params,"(duration IS NOT NULL OR ttft IS NOT NULL OR generation_ms IS NOT NULL)");
+  const splitTimings=detail==='performance' && !drilled && !progress;
+  const hasPerformance=wantsPerf && !splitTimings && intersects(db,sql,params,timingFields);
   const hasCost=wantsCost && intersects(db,sql,params,'(reported IS NOT NULL OR model IN (SELECT value FROM json_each(?)))',
     [json([...eligibleModels])]);
   const fast=!drilled && detail!=='cache' && !progress && !hasPerformance && !hasCost ?
-    rollups(db,sql,params,activeGroups,bucket,hours,detail) : null;
+    rollups(db,splitTimings?withClause(sql,'NOT '+timingFields):sql,params,activeGroups,bucket,hours,detail) : null;
   for (const key of groupTypes) baskets[key] = new Map();
   for (const key of ['harness','model','project']) moneyGroups[key] = new Map();
   const projects = activeGroups.includes('project') ? new Map(db.prepare('SELECT id,alias FROM projects').all().map(row=>[row.id,row.alias])) : new Map();
@@ -360,7 +374,16 @@ export function dashboard(db,input = {},progress = null) {
     list.push(session.id);
     children.set(session.parent,list);
   }
-  const orderedSql = 'SELECT '+aggFields+' FROM usage'+sql+' ORDER BY at';
+  // Retain individual timed samples for percentiles. Untimed usage only needs
+  // per-model and per-period counts, including each metric's missing count.
+  function* rows() {
+    if (fast) {
+      yield* fast;
+      if (!splitTimings) return;
+    }
+    const where=fast?withClause(sql,timingFields):sql;
+    yield* bigRows(db,'SELECT '+aggFields+' FROM usage'+where+' ORDER BY at',params);
+  }
   let priced = 0, reference = 0, reported = 0, hasUnknown = 0;
   let seen=0;
   const codexTurns=[], turnTPSReasons={};
@@ -375,11 +398,12 @@ export function dashboard(db,input = {},progress = null) {
     performanceModels.set(model,modelGroup);
   };
   const workload=progress ? db.prepare('SELECT count(*) AS n FROM usage'+sql).get(...params).n : null;
-  for (const row of fast??bigRows(db,orderedSql,params)) {
+  for (const row of rows()) {
+    const aggregate=row.records!=null;
     if (progress && ++seen%4096===0) progress({current:seen,total:workload});
     if (drilled && isValued(index,row,input.unpriced,input.referenceAt,input.currency)) continue;
     const at = toNum(row.at);
-    const time = fast ? toNum(row.bucket) : timelineTime(row,at,bucket);
+    const time = aggregate ? toNum(row.bucket) : timelineTime(row,at,bucket);
     const pair = (row.provider ?? '')+'\0'+(row.model ?? '');
     let model=modelKeys.get(pair);
     if (model===undefined) { model=json([row.provider,row.model]); modelKeys.set(pair,model); }
@@ -390,10 +414,12 @@ export function dashboard(db,input = {},progress = null) {
     if (row.harness && !labels.has(row.harness)) labels.set(row.harness,HARNESS[row.harness] ?? row.harness);
     add(summary,row);
     grouped(trend,time,row);
-    if (fast) hasUnknown+=Number(row.coverage_missing);
+    if (aggregate) hasUnknown+=Number(row.coverage_missing);
     else if (row.total == null || row.model == null || row.provider == null || row.at == null) hasUnknown++;
+    const slot = detail==='usage' ? aggregate?row.local_hour:hours(at) : null;
+    if (slot && row.total!=null) activity.set(slot,(activity.get(slot)??0n)+row.total);
     const groupKeys = {harness:row.harness, model, provider:row.provider, family:detail==='models'?familyOf(row.model,en):null, project,
-      session:row.session, status:row.status, hour:detail==='usage' ? fast?row.local_hour:hours(at) : null,
+      session:row.session, status:row.status, hour:slot?.slice(2),
       tier:row.tier,effort:row.effort,grain:row.grain};
     for (const type of activeGroups) {
       if (type === 'hour' && groupKeys[type] == null) continue;
@@ -418,13 +444,14 @@ export function dashboard(db,input = {},progress = null) {
       if (values.some(v=>v.kind==='reference')) reference++;
       for (const {kind,currency,amount,breakdown} of values) {
         balance(money,kind,currency,amount);
-        if (detail === 'cost' || detail === 'cache') {
+        if (detail === 'cost' || detail === 'cache' || (detail==='overview' && kind==='reference')) {
           if (breakdown) for (const [bucket,portion] of Object.entries(breakdown)) balance(costBuckets,kind+'/'+bucket,currency,portion);
           if (time != null) {
             const totals = moneyTrend.get(time) ?? balanced();
             balance(totals,kind,currency,amount);
             moneyTrend.set(time,totals);
           }
+          if (detail==='overview') continue;
           for (const groupedKey of ['harness','model','project']) {
             const key = groupKeys[groupedKey];
             const totals = moneyGroups[groupedKey].get(key) ?? balanced();
@@ -446,22 +473,20 @@ export function dashboard(db,input = {},progress = null) {
       }
     }
     if (detail === 'performance') {
-      codexTurns.push(...db.prepare('SELECT id,at,session,model,status,duration,turn_ttft,tps_reason,'+
-        'CASE WHEN output_ms>0 THEN 1000.0*output_tokens/output_ms END AS output_tps FROM '+codexTimingRows+
-        sql+' ORDER BY at DESC, id LIMIT 20').all(...params));
+      codexTurns.push(...turnPage(db,input));
     }
   }
   const groups = Object.fromEntries(groupTypes.map(key=>[key,list(baskets[key],labels,key === 'hour' ? null : 'total',
-    key === 'session' || key === 'project' ? 500 : 200)]));
+    key === 'session' ? 500 : Infinity)]));
   groups.session = groups.session.map(row=>({...row,parent:sessions.get(row.key)?.parent ?? null,
     relation:sessions.get(row.key)?.relation ?? null, children:children.get(row.key) ?? []}));
   const prior = previousRange(period);
-  const previous = compare && prior ? previousDashboard(db,input,prior) : null;
+  const previous = compare && prior ? previousDashboard(db,input,prior,drilled?index:null) : null;
   const payments = detail === 'cost' ? db.prepare(period.start == null ?
     'SELECT id,start,end,currency,amount,label FROM payments ORDER BY start DESC' :
     'SELECT id,start,end,currency,amount,label FROM payments WHERE start<? AND end>? ORDER BY start DESC')
-    .all(...(period.start == null ? [] : [period.end,period.start])) : [];
-  for (const payment of payments) balance(money,'payment',payment.currency,payment.amount);
+    .all(...(period.start == null ? [] : [dateKeyAt(period.end,period.zone),dateKeyAt(period.start,period.zone)])) : [];
+  for (const payment of payments) balance(money,'payment',payment.currency,decimal(payment.amount));
   if (progress) progress({current:seen,total:workload});
   return {
     period, summary:finishMetric(summary), hasUnknown, groups, trends:timeline(trend), previous,
@@ -472,10 +497,12 @@ export function dashboard(db,input = {},progress = null) {
       [...group].map(([key,values])=>({key,label:labels.get(key)??String(key),values:finishBalance(values)}))])),
     performance:finishPerformance(perf),
     perfTrend:[...perfTrend].filter(([key])=>key!=null).sort(([a],[b])=>a-b).map(([at,value])=>({at,...finishPerformance(value)})),
-    perfModels:[...performanceModels].map(([key,value])=>({key,label:labels.get(key),...finishPerformance(value)})),
+    perfModels:[...performanceModels].sort(([a],[b])=>a.localeCompare(b))
+      .map(([key,value])=>({key,label:labels.get(key),...finishPerformance(value)})),
     codexTurns,turnTPSReasons,
     modelTrend:groups.model.slice(0,Math.max(5,input.models?.length ?? 0)).map(item=>({...item,trends:timeline(modelTrend.get(item.key) ?? new Map())})),
-    cacheBands:[...cacheBands].map(([name,value])=>({name,value})), projects:projects.size,
+    activity:Object.fromEntries(activity),
+    cacheBands:[...cacheBands].map(([name,value])=>({name,value})), projects:baskets.project.size,
     sessionCount:baskets.session.size, modelCount:baskets.model.size,
   };
 }
@@ -498,11 +525,23 @@ export function sessionList(db,input) {
       children.set(row.parent,linked);
     }
   }
-  for (const row of bigRows(db,`SELECT ${aggFields} FROM usage${sql} ORDER BY at`,params)) {
+  const drilled=['historical','reference','reported'].includes(input.unpriced);
+  const index=drilled?priceIndex(db):null;
+  let summary;
+  if (!drilled) {
+    try {
+      summary=bigStatement(db,`SELECT session,project,max(at) AS at,${cubeFields.join(',')}
+        FROM usage${sql} GROUP BY session,project`).all(...params);
+    } catch(error) {
+      if (!/integer overflow/i.test(error.message)) throw error;
+    }
+  }
+  for (const row of summary??bigRows(db,`SELECT ${aggFields} FROM usage${sql}`,params)) {
+    if (drilled && isValued(index,row,input.unpriced,input.referenceAt,input.currency)) continue;
     if (phrase && !row.session.includes(phrase) && !names.get(row.session)?.toLocaleLowerCase().includes(phrase) &&
       !aliases.get(row.project)?.toLocaleLowerCase().includes(phrase)) continue;
     grouped(lookup,row.session,row);
-    if (row.at!=null) order.set(row.session,Number(row.at));
+    if (row.at!=null) order.set(row.session,Math.max(order.get(row.session)??-Infinity,Number(row.at)));
   }
   const size=40;
   const page=Math.max(0,Math.min(Math.ceil(lookup.size/size)-1,Math.trunc(input.sessionPage)||0));
@@ -513,12 +552,13 @@ export function sessionList(db,input) {
     children:children.get(row.key)??[], last:order.get(row.key)??null}))};
 }
 
-function previousDashboard(db,input,period) {
+function previousDashboard(db,input,period,index) {
   const {sql,params} = selected(input,period);
   const statement = `SELECT ${aggFields} FROM usage${sql} ORDER BY at`;
   const previous = new Map(), total = metric(), time = bucketer(input,period.zone);
-  const fast=rollups(db,sql,params,[],time,()=>null,'usage');
+  const fast=index?null:rollups(db,sql,params,[],time,()=>null,'usage');
   for (const row of fast??bigRows(db,statement,params)) {
+    if (index && isValued(index,row,input.unpriced,input.referenceAt,input.currency)) continue;
     const key=fast?toNum(row.bucket):timelineTime(row,toNum(row.at),time);
     if (key!=null) grouped(previous,key,row);
     add(total,row);
@@ -552,7 +592,7 @@ export function exportUsage(db,input,path,format = 'json',progress = () => {}) {
   const meta = { schema:'ai-usage-monitor-export-v2', generated:new Date().toISOString(), period, filters:filterData(input),
     conventions:'UTC epoch ms, end exclusive. Tokens are exact decimal strings. Input and output include their proven subsets. Null is unknown or unavailable.' };
   const fd = openSync(path,'wx');
-  const columns = ('id harness source file session project at start time_basis grain status provider model tier effort schema version basis input output cache_read cache_write reasoning source_total total fields duration ttft reported currency write_mode loc historical reference').split(' ');
+  const columns = ('id harness source file session project at start time_basis grain status provider model tier effort schema version basis input output cache_read cache_write reasoning source_total total fields duration ttft generation_ms reported currency write_mode loc historical reference').split(' ');
   const csv = val => {
     const s = typeof val === 'object' && val != null ? json(val) : String(val ?? '');
     const safe = typeof val === 'string' && /^[\s]*[=+\-@\t\r\n]/.test(s) ? "'"+s : s;

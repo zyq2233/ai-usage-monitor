@@ -7,10 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { bigStatement, openStore, transaction, createWriter, upsertSource, backupStore, getSetting, putSetting } from '../core/storage.mjs';
+import { discover } from '../core/discovery.mjs';
 import { backfillCodexTurns, configureSource, scan } from '../core/scanner.mjs';
-import { dashboard, records, exportUsage } from '../core/query.mjs';
+import { dashboard, records, exportUsage, sessionList, turnPage } from '../core/query.mjs';
 import { normalize, parse } from '../core/model.mjs';
-import { range, bucketer } from '../core/time.mjs';
+import { range, bucketer, previousRange } from '../core/time.mjs';
 import { addPayment, editPayment, removePayment, calculate, priceIndex, estimates, previewOfficialPrices, previewRates, rates,
   saveOfficialPrices, saveRates, seedRates } from '../core/pricing.mjs';
 import { currencyCodes, currencyMinorUnits } from '../core/currencies.mjs';
@@ -46,6 +47,7 @@ test('A01 A02 A03 A05 · Codex advances, inclusive subsets, archive and restart'
   configureSource(db,'codex',paths.codex);
   const first=await scanLocal(db);
   assert.equal(first.inserted,4);
+  assert.equal(first.sources[0].parsed,7);
   assert.equal(only(db,'codex','sum(total) AS n').n,162180n);
   assert.equal(bigStatement(db,"SELECT total FROM usage WHERE grain='request'").get().total,162000n);
   const reopened=openStore(join(root,'ledger.sqlite'));
@@ -62,7 +64,11 @@ test('A04 A07 · unallocated baseline, decline, buffered lines, append, and trun
   write(file,jsonl([codexHeader(),codexModel(),snapshot(codexMetrics(100),codexMetrics(20)),
     snapshot(codexMetrics(90)),snapshot(codexMetrics(100),codexMetrics(10))]));
   configureSource(db,'codex',paths.codex);
-  assert.equal((await scanLocal(db)).inserted,3);
+  const initial=await scanLocal(db);
+  assert.equal(initial.inserted,3);
+  assert.equal(initial.sources[0].issueCount,2);
+  assert.equal(initial.sources[0].reasons.initial_baseline_unallocated,1);
+  assert.equal(initial.sources[0].reasons.cumulative_reset_or_correction,1);
   assert.equal(bigStatement(db,'SELECT total FROM usage WHERE at IS NULL').get().total,80n);
   assert.equal(db.prepare("SELECT count(*) n FROM issues WHERE code='cumulative_reset_or_correction'").get().n,1);
   const last=JSON.stringify(snapshot(codexMetrics(115),codexMetrics(15)));
@@ -422,7 +428,13 @@ test('2.0.1 · request throughput uses the recorded generation window independen
   writer.row({...event,key:'a',duration:2000,ttft:300,generationMs:500});
   writer.row({...event,key:'b',duration:4000});
   writer.row({...event,key:'c',duration:9000,basis:'message_usage'});
-  const p=dashboard(db,{...all,view:'performance'}).performance;
+  writer.row({...event,key:'d'});
+  const report=dashboard(db,{...all,view:'performance'});
+  const p=report.performance;
+  assert.deepEqual([report.summary.records,report.summary.total,p.request.missing,p.ttft.missing,p.throughput.missing],[4,480n,2,3,3]);
+  assert.equal(report.perfModels[0].request.missing,2);
+  assert.equal(report.perfTrend[0].ttft.missing,3);
+  assert.deepEqual(report,dashboard(db,{...all,view:'performance'},()=>{}));
   assert.deepEqual([p.request.n,p.request.mean,p.ttft.n,p.ttft.mean,p.throughput.n,p.throughput.mean],[2,3000,1,300,1,40]);
 });
 
@@ -528,13 +540,20 @@ test('2.0.1 · official prices use fixed unauthenticated requests and append onl
   assert.equal(effective.changed.length,0);
   assert.equal(hit.length,7);
 });
-test('2.1.1 · appearance and language default for existing profiles and persist independently',t=>{
+test('2.2.0 · appearance and language default for existing profiles and persist independently',t=>{
   const {db}=setup(t);
   putSetting(db,'preferences',{zone:'Asia/Shanghai',refresh:0,startup:false,weekStart:7,tokenUnit:'compact'});
   const current=catalogSettings(db);
   assert.equal(current.language,'zh-CN');
   assert.equal(current.appearance,'dark');
-  assert.equal(current.accent,'violet');
+  assert.equal(current.accent,'orange');
+  assert.equal(current.allowNetwork,true);
+  assert.throws(()=>savePreferences(db,{allowNetwork:'false'}),/invalid_preferences/);
+  savePreferences(db,{allowNetwork:false});
+  assert.equal(savePreferences(db,{language:'zh-CN'}).allowNetwork,false);
+  savePreferences(db,{allowNetwork:true});
+  assert.equal(savePreferences(db,{accent:'violet'}).accent,'violet');
+  savePreferences(db,{accent:'orange'});
   const english=savePreferences(db,{language:'en-US'});
   assert.deepEqual(english,{...current,language:'en-US'});
   assert.deepEqual(catalogSettings(db),english);
@@ -546,4 +565,164 @@ test('2.1.1 · appearance and language default for existing profiles and persist
   assert.throws(()=>savePreferences(db,{appearance:'unknown'}),/invalid_preferences/);
   assert.throws(()=>savePreferences(db,{accent:'#ff0000'}),/invalid_preferences/);
   assert.deepEqual(catalogSettings(db),themed);
+});
+
+test('Local payment periods use calendar dates in both directions from UTC',t=>{
+  const {db}=setup(t);
+  addPayment(db,{start:'2026-08-01',end:'2026-09-01',currency:'JPY',amount:'2000',label:'August'});
+  for (const zone of ['Asia/Shanghai','America/Los_Angeles','UTC']) {
+    const paid=date=>dashboard(db,{view:'cost',zone,preset:'custom',from:date,to:date}).payments.length;
+    assert.deepEqual(['2026-07-31','2026-08-01','2026-08-31','2026-09-01'].map(paid),[0,1,1,0]);
+  }
+  const now=Date.parse('2026-03-08T17:00:00Z'), zone='America/New_York';
+  const today=range({zone,preset:'today'},now);
+  const prior=previousRange(today);
+  assert.equal(prior.start,Date.parse('2026-03-07T05:00:00Z'));
+  assert.equal(prior.end,today.start);
+  assert.equal(range({zone,preset:'month'},now).start,Date.parse('2026-03-01T05:00:00Z'));
+  assert.equal(range({zone,preset:'week',weekStart:7},now).start,today.start);
+  assert.equal(range({zone,preset:'week',weekStart:1},now).start,Date.parse('2026-03-02T05:00:00Z'));
+  assert.throws(()=>range({zone,preset:'custom',from:'2026-02-30',to:'2026-03-01'}),/invalid_date_range/);
+});
+
+test('An included cache write is counted once at the ordinary input price',t=>{
+  const {db}=setup(t);
+  saveRates(db,[rate({writeMode:'included',input:'1',output:'2',cacheRead:'0.1'})]);
+  const sample={id:rates(db)[0].id,input:'100',cacheRead:'10',cacheWrite:'20',output:'5'};
+  const result=calculate(db,sample);
+  assert.equal(result.amount,'0.000101');
+  assert.equal(result.breakdown.cacheWrite,'0');
+  assert.throws(()=>calculate(db,{...sample,cacheWrite:'91'}),/insufficient_pricing_fields/);
+  assert.throws(()=>saveRates(db,[rate({tier:'bad<Tier'})]),/invalid_rate/);
+});
+
+test('Session drilldown, previous period, activity, and export respect the same unpriced filter',t=>{
+  const {db,root}=setup(t);
+  saveRates(db,[rate()]);
+  const id=upsertSource(db,'codex',root);
+  const writer=createWriter(db,{id,harness:'codex'},'sample');
+  for (const day of [0,1]) for (const model of ['precise-model','other']) {
+    writer.row({key:model+day,session:model,project:model,at:EPOCH-day*86400000,grain:'request',status:'success',schema:'fixture',
+      basis:'fixture',tokens:{input:900,output:100,cacheRead:0,cacheWrite:0},provider:'fixture',model,generationMs:500});
+  }
+  const filter={view:'usage',zone:'Asia/Shanghai',preset:'custom',from:'2026-08-15',to:'2026-08-15'};
+  assert.equal(dashboard(db,filter).activity['6-15'],2000n);
+  assert.equal(sessionList(db,filter).total,2);
+  const gap={...filter,unpriced:'historical',currency:'USD'};
+  const report=dashboard(db,gap);
+  assert.equal(report.previous.summary.total,1000n);
+  assert.equal(report.activity['6-15'],1000n);
+  assert.equal(report.groups.hour[0].key,'15');
+  assert.equal(report.projects,1);
+  const sessions=sessionList(db,gap);
+  assert.equal(sessions.total,1);
+  assert.equal(sessions.rows[0].total,report.summary.total);
+  assert.equal(sessions.rows[0].key,records(db,gap).rows[0].session);
+  const destination=join(root,'missing.json');
+  assert.equal(exportUsage(db,gap,destination).records,1);
+  assert.equal(JSON.parse(readFileSync(destination,'utf8')).records[0].generation_ms,500);
+});
+
+test('An unfinished OpenCode message settles in place without inflating new record counts',async t=>{
+  const {db,paths}=setup(t);
+  const code=openCodeFixture(join(paths.opencode,'opencode.db'));
+  t.after(()=>code.close());
+  openCodeMessage(code,{extra:{time:{created:EPOCH},status:'running'}});
+  configureSource(db,'opencode',paths.opencode);
+  assert.equal((await scanLocal(db)).inserted,1);
+  assert.equal(records(db,all).rows[0].status,'unknown');
+  code.prepare("UPDATE session_message SET data=json_set(data,'$.status','completed','$.time.completed',?,'$.tokens.output',20,'$.tokens.total',123)").run(EPOCH+782);
+  const next=await scanLocal(db);
+  assert.deepEqual([next.inserted,next.updated,next.duplicates],[0,1,0]);
+  const {rows:[row],total}=records(db,all);
+  assert.deepEqual([total,row.status,row.duration,row.total],[1,'success',782,123n]);
+  assert.equal((await scanLocal(db)).updated,0);
+});
+
+test('Codex loose streams require a chosen root and a malformed event does not stall later rows',async t=>{
+  const {db,paths}=setup(t);
+  const root=paths.codex;
+  write(join(root,'loose.jsonl'),jsonl([codexHeader(),codexModel(),null,response('codex-fixture','first',codexMetrics(120,5)),
+    codexHeader('another'),response('another','second',codexMetrics(20,1))]));
+  assert.equal(discover('codex',root).length,0);
+  assert.equal(discover('codex',root,true).length,1);
+  configureSource(db,'codex',root);
+  const result=await scanLocal(db);
+  assert.equal(result.errors,0);
+  assert.equal(result.inserted,2);
+  assert.equal(records(db,all).rows.find(row=>row.total===21n).model,null);
+  assert.equal((await scanLocal(db)).inserted,0);
+});
+
+test('Automatic roots stay scoped when a different tool has a custom data directory',async t=>{
+  const {db,paths}=setup(t);
+  const previous=process.env.ANTIGRAVITY_DATA_DIR;
+  process.env.ANTIGRAVITY_DATA_DIR=paths.antigravity;
+  t.after(()=>{
+    if(previous==null)delete process.env.ANTIGRAVITY_DATA_DIR;
+    else process.env.ANTIGRAVITY_DATA_DIR=previous;
+  });
+  write(join(paths.antigravity,'sample.db'),'');
+  assert.equal(discover('antigravity',paths.antigravity).length,1);
+  write(join(paths.codex,'loose.jsonl'),jsonl([codexHeader(),response('codex-fixture','solo',codexMetrics(300,8))]));
+  const id=upsertSource(db,'codex',paths.codex,true);
+  assert.equal((await scanLocal(db)).files,0);
+  assert.equal(configureSource(db,'codex',paths.codex),id);
+  upsertSource(db,'codex',paths.codex,true);
+  assert.equal((await scanLocal(db)).inserted,1);
+});
+
+test('JSONL import preserves large numeric counters in the same stream as ordinary counts',async t=>{
+  const {db,paths}=setup(t);
+  const huge='9007199254740993';
+  const log=jsonl([codexHeader(),response('codex-fixture','normal',codexMetrics(25,4)),
+    response('codex-fixture','large',codexMetrics(88888))]).replaceAll('88888',huge);
+  write(codexLog(paths.codex),log);
+  configureSource(db,'codex',paths.codex);
+  assert.equal((await scanLocal(db)).inserted,2);
+  assert.equal(only(db,'codex','sum(total) AS n').n,BigInt(huge)+29n);
+});
+
+test('A late DSH seed boundary unlocks only subsequent settlements',async t=>{
+  const {db,paths}=setup(t);
+  const file=join(paths.dsh,'sessions','active','session.v4.jsonl');
+  const request=seq=>dshRequest(seq,{inputTokens:60,outputTokens:12,totalTokens:72});
+  write(file,jsonl([dshHeader('seeded',{isSeeded:true}),dshRoute,request(2)]));
+  configureSource(db,'dsh',paths.dsh);
+  assert.equal((await scanLocal(db)).inserted,0);
+  append(file,{type:'session/end-seed',seq:3,time:EPOCH,data:{inherited:true}});
+  append(file,request(4));
+  assert.equal((await scanLocal(db)).inserted,1);
+  assert.equal(dashboard(db,all).summary.total,72n);
+});
+
+test('Codex turn paging sorts the entire filtered population and keeps missing values last',t=>{
+  const {db}=setup(t);
+  const insert=db.prepare("INSERT INTO codex_turns(id,source,session,at,duration,status,model) VALUES (?,'source','session',?,?,'success',?)");
+  for (let i=0;i<44;i++) insert.run('turn-'+i,EPOCH+i,i===42?null:i*10,i===43?'other':'match');
+  const f={...all,models:[JSON.stringify([null,'match'])],sort:'duration'};
+  const rows=[0,1,2].flatMap(page=>turnPage(db,{...f,page}));
+  assert.equal(new Set(rows.map(r=>r.id)).size,43);
+  assert.equal(rows[0].duration,410);
+  assert.equal(rows.at(-1).duration,null);
+  assert.deepEqual(turnPage(db,{...f,unpriced:'reference'}),[]);
+});
+
+test('Pricing keeps sub-unit precision through calculation, budget, dashboard and signed cache savings',t=>{
+  const {db,root}=setup(t);
+  saveRates(db,[rate({input:'1e-36',cacheRead:'3e-36',output:'0'})]);
+  const unit='0.'+'0'.repeat(41);
+  const value=calculate(db,{id:rates(db)[0].id,input:'2',cacheRead:'1',output:'0',cacheWrite:'0',budget:'1e-36'});
+  assert.equal(value.amount,unit+'4');
+  assert.equal(value.packages,'250000');
+  assert.equal(value.savings,'-'+unit+'2');
+  const id=upsertSource(db,'codex',root);
+  const writer=createWriter(db,{id,harness:'codex'},'precision');
+  for(const key of ['a','b']) writer.row({key,session:'sample',at:EPOCH,grain:'request',status:'success',schema:'fixture',
+    basis:'fixture',provider:'fixture',model:'precise-model',tokens:{input:2,output:0,cacheRead:1,cacheWrite:0}});
+  const data=dashboard(db,{...all,view:'cost'});
+  assert.equal(data.money.find(r=>r.kind==='historical').amount,unit+'8');
+  assert.equal(data.money.find(r=>r.kind==='historicalSavings').amount,'-'+unit+'4');
+  assert.equal(data.costBuckets.find(r=>r.kind==='historical/cacheRead').amount,unit+'6');
+  assert.equal(records(db,all).rows[0].historical[0].amount,unit+'4');
 });

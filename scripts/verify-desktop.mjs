@@ -81,6 +81,21 @@ try {
   const ledger=()=>window.evaluate(()=>window.usage.invoke('dashboard',{view:'cost',preset:'all',zone:'UTC'}));
   const prices=()=>window.evaluate(()=>window.usage.invoke('rates'));
   await window.context().setOffline(true);
+  await window.keyboard.press('Control+k');
+  const find=window.getByRole('dialog',{name:'快速查找'});
+  await find.getByRole('combobox').fill('gpt-6.2-sol');
+  await window.keyboard.press('Enter');
+  await window.getByRole('heading',{name:'模型使用排行',exact:true}).waitFor();
+  assert.match(await window.getByRole('combobox',{name:'模型',exact:true}).inputValue(),/gpt-6\.2-sol/);
+  await window.getByRole('button',{name:'返回 总览'}).click();
+  await window.getByRole('heading',{name:'用量趋势',exact:true}).waitFor();
+  for(const name of ['本周','本月']) {
+    await window.getByRole('button',{name:'自定义',exact:true}).click();
+    await window.getByRole('button',{name,exact:true}).click();
+    await window.locator('.date-more.active').filter({hasText:name}).waitFor();
+    await window.locator('main[aria-busy=false]').waitFor();
+  }
+  safeCheck('Ctrl+K model lookup, back navigation and calendar week and month presets');
   await window.getByRole('button',{name:'30 天',exact:true}).click();
   await window.getByRole('combobox',{name:'时间粒度'}).selectOption('day');
   const native=await app.evaluate(({BrowserWindow})=>{
@@ -100,6 +115,23 @@ try {
     const nav=window.getByRole('navigation',{name:'页面导航'});
     if(i) await nav.getByRole('button',{name,exact:true}).click();
     await window.getByRole('heading',{name:marker,exact:true}).waitFor();
+    if (name==='总览') {
+      await window.locator('main[aria-busy=false]').waitFor();
+      const chart=window.locator('.overview-trend .chart');
+      const box=await chart.boundingBox();
+      assert.ok(box&&box.width>300);
+      await chart.click({position:{x:55,y:58}});
+      await window.getByRole('heading',{name:'请求与用量记录',exact:true}).waitFor();
+      const expected=await window.evaluate(async()=>{
+        const {trends}=await window.usage.invoke('dashboard',{view:'overview',preset:'30',zone:'Asia/Shanghai',granularity:'day'});
+        return trends[0].records;
+      });
+      await window.locator('.records-panel .pager span').filter({hasText:new RegExp('^'+expected+' 条')}).waitFor();
+      await window.getByRole('button',{name:'返回 总览'}).click();
+      await window.getByRole('heading',{name:'用量趋势',exact:true}).waitFor();
+      await window.locator('main[aria-busy=false]').waitFor();
+      safeCheck('chart column opens the exact time bucket and restores the previous range');
+    }
     if (name==='用量分析') {
       await window.getByRole('combobox',{name:'时间粒度'}).selectOption('hour');
       await window.locator('.range-label').waitFor();
@@ -128,6 +160,14 @@ try {
       await window.getByRole('heading',{name:'Codex 历史轮次',exact:true}).waitFor();
       const turns=window.locator('section.panel').filter({has:window.getByRole('heading',{name:'Codex 历史轮次'})});
       await turns.locator('tbody tr').first().getByText(/\d+\.\d+ s/).first().waitFor();
+      await turns.getByRole('button',{name:'下一页'}).click();
+      await turns.getByText(/第 2 \/ 2 页/).waitFor();
+      await turns.locator('tbody tr').last().waitFor();
+      assert.equal(await turns.locator('tbody tr').count(),10);
+      await turns.getByRole('combobox',{name:'轮次排序'}).selectOption('duration');
+      await turns.getByText(/第 1 \/ 2 页/).waitFor();
+      await turns.locator('tbody tr').first().getByText('40.00 s',{exact:true}).waitFor();
+      safeCheck('Codex timing pages and sort across all matching turns');
       assert.deepEqual((await ledger()).summary,before);
       await button.click();
       await window.getByRole('status').filter({hasText:'新增或补全 0 条'}).waitFor();
@@ -153,7 +193,11 @@ try {
       const first=window.locator('section.panel').filter({has:window.getByRole('heading',{name:'请求与用量记录'})}).locator('tbody tr').first();
       await window.getByRole('button',{name:'下一页'}).click();
       await window.getByText(/第 2 \/ \d+ 页/).waitFor();
+      await window.getByLabel('目标页码').fill('5');
+      await window.getByRole('button',{name:'跳转',exact:true}).click();
+      await window.getByText(/第 5 \/ \d+ 页/).waitFor();
       await window.getByRole('button',{name:'上一页'}).click();
+      await window.getByText(/第 4 \/ \d+ 页/).waitFor();
       await first.click();
       const drawer=window.getByRole('dialog',{name:'记录详情'});
       await drawer.waitFor();
@@ -253,11 +297,15 @@ try {
       const scan=window.getByRole('button',{name:'立即扫描'});
       await scan.click();
       await scan.waitFor({timeout:15000});
-      const coverage=window.locator('section.panel').filter({has:window.getByRole('heading',{name:'非 Codex 来源覆盖'})});
-      for(const name of ['发现文件','解析条目','入库（本次 / 累计）','跳过原因'])
+      const coverage=window.locator('section.panel').filter({has:window.getByRole('heading',{name:'数据源覆盖'})});
+      for(const name of ['发现文件','解析条目','入库（本次 / 累计）','口径与跳过原因'])
         await coverage.getByRole('columnheader',{name}).waitFor();
+      const sourceRow=coverage.getByRole('row').filter({has:window.getByRole('cell',{name:'Codex',exact:true})});
+      const parsed=Number((await sourceRow.getByRole('cell').nth(2).innerText()).replaceAll(',',''));
+      assert.ok(parsed>0);
+      assert.match(await sourceRow.getByRole('cell').nth(4).innerText(),/轮次耗时 [1-9]/);
       safeCheck('scan from installed UI');
-      safeCheck('visible discovery, parsed, imported and skip diagnostics for non-Codex sources');
+      safeCheck('coverage for all four sources, including Codex usage events and paired turn timing');
     }
     await window.evaluate(async () => {
       await document.fonts.ready;
@@ -317,7 +365,9 @@ try {
   await window.getByRole('heading',{name:'费率导入预览',exact:true}).waitFor();
   await window.getByText('新增 1 · 更新 0 · 相同 0',{exact:true}).waitFor();
   await window.getByRole('button',{name:'确认导入'}).click();
-  await window.getByText('reviewed-model',{exact:true}).first().waitFor();
+  const importedRow=window.locator('.rate-list tbody tr').filter({hasText:'reviewed-model'}).filter({hasText:'demo-manual'});
+  await importedRow.waitFor();
+  assert.equal((await prices()).some(r=>r.provider==='demo-manual'&&r.model==='reviewed-model'&&r.input==='2.1234'),true);
   safeCheck('local rate import previews a difference before commit');
   await nav.getByRole('button',{name:'设置',exact:true}).click();
   await window.getByRole('button',{name:'备份与恢复',exact:true}).first().click();
@@ -329,6 +379,16 @@ try {
   assert.ok(!readFileSync(backup).includes(Buffer.from(sentinel)));
   safeCheck('native backup dialog path and verified SQLite backup');
   await window.getByRole('button',{name:'导入与导出',exact:true}).click();
+  const exportScope=window.getByRole('combobox',{name:'导出范围'});
+  const deletionScope=window.getByRole('combobox',{name:'删除范围'});
+  await exportScope.selectOption('all');
+  assert.equal(await deletionScope.inputValue(),'filtered');
+  await window.getByRole('button',{name:'预览删除范围'}).click();
+  await window.getByLabel('删除确认').waitFor();
+  await deletionScope.selectOption('all');
+  await window.getByLabel('删除确认').waitFor({state:'detached'});
+  await exportScope.selectOption('filtered');
+  safeCheck('export selection independent of deletion and stale preview cleared');
   const exportFile=join(temp,'verified.json');
   await fileDialog('showSaveDialog',{canceled:false,filePath:exportFile});
   await window.getByRole('button',{name:'导出 JSON'}).click();
@@ -378,6 +438,7 @@ try {
   safeCheck('renderer, pricing and exchange unauthorized URL requests blocked before local network');
   assert.equal(outputLines.some(line=>line.includes(sentinel)),false);
   assert.ok(!readFileSync(join(temp,'data','usage.sqlite')).includes(Buffer.from(sentinel)));
+  assert.equal(outputLines.some(line=>line.includes('Loading the font')),false);
   assert.deepEqual(errors,[]);
 } finally {
   await app.close();

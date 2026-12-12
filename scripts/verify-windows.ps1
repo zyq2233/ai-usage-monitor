@@ -19,12 +19,20 @@ $appDir = (Get-ChildItem -LiteralPath $isolated -Directory | Select-Object -Firs
 $exe = Join-Path $appDir 'AI Usage Monitor.exe'
 $cli = Join-Path $appDir 'usage.cmd'
 if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $cli)) { throw 'Incomplete portable archive.' }
+& node (Join-Path $project 'scripts/verify-icons.mjs') $exe
+if ($LASTEXITCODE -ne 0) { throw 'Portable icon verification failed.' }
 $db = Join-Path $isolated 'cli/usage.sqlite'
-$plain = & $cli --help
-if ($LASTEXITCODE -ne 0 -or $plain -notmatch '^usage') { throw 'Bundled CLI help failed.' }
+$plain = (& $cli --help | Out-String)
+if ($LASTEXITCODE -ne 0 -or $plain -notmatch '^usage ' -or $plain -notmatch 'week\|month') { throw 'Bundled CLI help failed.' }
 $cliStatus = (& $cli status --test --db $db | Out-String) | ConvertFrom-Json
 $packageVersion = (Get-Content -LiteralPath (Join-Path $appDir 'resources/app/package.json') -Raw | ConvertFrom-Json).version
 if ($LASTEXITCODE -ne 0 -or $cliStatus.version -ne $packageVersion) { throw 'Bundled CLI database failed.' }
+foreach ($preset in @('week','month')) {
+  $summary = (& $cli summary --test --db $db --range $preset --zone Asia/Shanghai | Out-String) | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0 -or $summary.period.preset -ne $preset -or $summary.period.start -ge $summary.period.end) {
+    throw "Bundled CLI failed to query $preset."
+  }
+}
 
 $userData = Join-Path $isolated 'native'
 $out = Join-Path $isolated 'native-out.txt'

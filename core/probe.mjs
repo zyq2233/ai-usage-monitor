@@ -16,6 +16,7 @@ const DB_COLUMNS = {
   message: ['id','session_id','time_created','time_updated','data'],
   session_message: ['id','session_id','type','seq','created','time_created','updated','time_updated','data'],
   session: ['id','project_id','parent_id','time_created','time_updated','directory','revert'],
+  session_v2: ['id','project_id','parent_id','time_created','fork_session_id','fork_boundary'],
   gen_metadata: ['idx','data'], steps: ['idx','metadata'],
 };
 
@@ -38,7 +39,7 @@ export function probe(roots = candidates()) {
     report[kind] = result;
     for (const root of paths) {
       try {
-        const files = discover(kind,root);
+        const files = typeof root==='string' ? discover(kind,root) : discover(kind,root.path,root.direct);
         result.files += files.length;
         const dbKind = kind === 'opencode' || kind === 'antigravity';
         for (const entry of files.slice(0, kind === 'codex' ? 12 : 4)) {

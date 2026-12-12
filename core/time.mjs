@@ -3,7 +3,6 @@ import { Temporal } from '@js-temporal/polyfill';
 export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 export const GRANULARITIES = ['minute','hour','day','week','month','year','custom'];
 const zdt = (epoch, zone) => Temporal.Instant.fromEpochMilliseconds(epoch).toZonedDateTimeISO(zone);
-const dayMs = 86400000;
 const days = { '7':7, '30':30, '90':90 };
 const epoch = Temporal.PlainDate.from('1970-01-01');
 
@@ -20,7 +19,8 @@ export function range(input = {}, now = Date.now()) {
   if (preset === 'custom') {
     const plainDate = value => {
       if (!/^\d{4}-\d\d-\d\d$/.test(value ?? '')) throw new Error('invalid_date_range');
-      return Temporal.PlainDate.from(value);
+      try { return Temporal.PlainDate.from(value); }
+      catch { throw new Error('invalid_date_range'); }
     };
     const start = plainDate(input.from).toZonedDateTime(zone).epochMilliseconds;
     const end = plainDate(input.to).add({days:1}).toZonedDateTime(zone).epochMilliseconds;
@@ -28,7 +28,8 @@ export function range(input = {}, now = Date.now()) {
     return {zone,start,end,preset};
   }
   if (preset === 'yesterday') return {zone,start:today.subtract({days:1}).epochMilliseconds,end:today.epochMilliseconds,preset};
-  const span = preset === 'today' ? 1 : days[preset];
+  const span = preset === 'today' ? 1 : preset === 'month' ? today.day :
+    preset === 'week' ? (today.dayOfWeek-(input.weekStart===7?7:1)+7)%7+1 : Object.hasOwn(days,preset) ? days[preset] : null;
   if (!span) throw new Error('invalid_date_range');
   return {zone,start:today.subtract({days:span-1}).epochMilliseconds,end:today.add({days:1}).epochMilliseconds,preset};
 }
@@ -64,7 +65,15 @@ export function bucketer(input, zone) {
 
 export function previousRange(current) {
   if (current.start == null) return null;
-  return { ...current, start:current.start-(current.end-current.start), end:current.start };
+  const start = zdt(current.start,current.zone).toPlainDate();
+  const end = zdt(current.end,current.zone).toPlainDate();
+  const prior = start.subtract({days:start.until(end).days}).toZonedDateTime(current.zone);
+  return { ...current, start:prior.epochMilliseconds, end:current.start };
+}
+
+// Subscription dates are stored as UTC midnight date keys, not payment instants.
+export function dateKeyAt(at,zone) {
+  return zdt(at,zone).toPlainDate().toZonedDateTime('UTC').epochMilliseconds;
 }
 
 export function bucketInterval(input,zone,at) {
@@ -78,15 +87,17 @@ export function bucketInterval(input,zone,at) {
   return {start,end:zdt(start,zone).add(step).startOfDay().epochMilliseconds};
 }
 
-export function localHours(zone) {
-  const format = new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',hourCycle:'h23'});
+export function localWeekHours(zone) {
+  const format = new Intl.DateTimeFormat('en-GB',{timeZone:zone,weekday:'short',hour:'2-digit',hourCycle:'h23'});
+  const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const cache = new Map();
   return at => {
     if (at == null) return null;
-    const half = Math.floor(at/900000);
-    if (!cache.has(half)) cache.set(half,format.format(at));
-    return cache.get(half);
+    const quarter = Math.floor(at/900000);
+    if (!cache.has(quarter)) {
+      const parts = Object.fromEntries(format.formatToParts(at).map(({type,value})=>[type,value]));
+      cache.set(quarter,(days.indexOf(parts.weekday)+1)+'-'+parts.hour);
+    }
+    return cache.get(quarter);
   };
 }
-
-export const calendarDays = (start,end) => (end-start)/dayMs;

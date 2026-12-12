@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { realpathSync, statSync } from 'node:fs';
-import { compressed, fileExists, fileKey, plainName, readDir, walk } from './files.mjs';
+import { compressed, fileExists, fileKey, plainName, walk } from './files.mjs';
 
 const split = (value) => value?.split(',').map(part => part.trim()).filter(Boolean) ?? [];
 export function candidates(env = process.env, home = homedir()) {
@@ -50,7 +50,9 @@ export function discover(harness, root, directSelection = false) {
       const keys = new Set(active.map(path => fileKey(sessions,path).split('/').at(-1)));
       return [...active, ...archived.filter(path => !keys.has(fileKey(archives,path).split('/').at(-1)))];
     }
-    return byRepresentation(walk(root,jsonl,0), plainName);
+    // A default CODEX_HOME may also contain unrelated JSONL, including history.
+    // Loose exec streams belong only to a directory the user picked explicitly.
+    return directSelection ? byRepresentation(walk(root,jsonl,0), plainName) : [];
   }
   if (harness === 'opencode') {
     if (/\.(db|sqlite|sqlite3)$/i.test(root) && fileExists(root)) return [{ path: root, variant: 'db' }];
@@ -62,7 +64,8 @@ export function discover(harness, root, directSelection = false) {
   }
   if (harness === 'antigravity') {
     const child = join(root, 'conversations');
-    const direct = /[\\/]conversations[\\/]?$/i.test(root) || (directSelection && !rootPresent(child));
+    const configured = split(process.env.ANTIGRAVITY_DATA_DIR).some(path=>canonicalRoot(path)===canonicalRoot(root));
+    const direct = /[\\/]conversations[\\/]?$/i.test(root) || ((directSelection || configured) && !rootPresent(child));
     return walk(direct ? root : child, name => /\.db$/i.test(name), 5);
   }
   const base = /[\\/]sessions[\\/]?$/i.test(root) ? root : join(root,'sessions');

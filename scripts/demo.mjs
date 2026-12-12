@@ -12,7 +12,8 @@ export async function buildDemo(root) {
   const paths=sourcePaths(join(root,'sources'));
   const db=openStore(join(root,'usage.sqlite'));
   const sentinel=randomBytes(24).toString('hex');
-  const now=Date.now(), midnight=Math.floor(now/86400000)*86400000;
+  // Match the calendar date of the Asia/Shanghai demo profile, including before 08:00.
+  const now=Date.now(), midnight=Math.floor((now+8*3600000)/86400000)*86400000;
   const day=(offset)=>midnight-86400000*offset+3600000;
   const atIso=(offset)=>new Date(day(offset)).toISOString();
   const date=(offset)=>atIso(offset).slice(0,10);

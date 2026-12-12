@@ -11,7 +11,11 @@ const options = {
   zone:{type:'string'}, from:{type:'string'}, to:{type:'string'}, view:{type:'string'}, grain:{type:'string'},
   out:{type:'string'}, format:{type:'string'}, 'no-auto':{type:'boolean'}, test:{type:'boolean'},
 };
-const prog = 'usage probe|scan|status|summary|records|export|backup|reparse|backfill-timings [--db PATH] [--harness NAME] [--root PATH] [--range all|today|30] [--out FILE]';
+const prog = `usage probe|scan|status|summary|records|export|backup|reparse|backfill-timings
+  [--db PATH] [--harness NAME] [--root PATH] [--no-auto] [--test]
+  [--range all|today|yesterday|week|month|7|30|90|custom] [--zone IANA]
+  [--from YYYY-MM-DD --to YYYY-MM-DD] [--view VIEW] [--grain GRAIN]
+  [--out FILE] [--format json|csv]`;
 
 export async function cli(argv = process.argv.slice(2)) {
   if (!argv.length || argv.includes('--help')) { process.stdout.write(prog+'\n'); return 0; }
@@ -19,7 +23,7 @@ export async function cli(argv = process.argv.slice(2)) {
   try {
     const {values:v,positionals:[command]} = parseArgs({args:argv,options,allowPositionals:true});
     if (v.test && !v.db) throw new Error('test_database_required');
-    const filter = {harness:v.harness,preset:v.range ?? 'all', zone:v.zone,from:v.from,to:v.to,view:v.view,grain:v.grain};
+    const filter = {harness:v.harness,preset:v.range ?? (v.from||v.to?'custom':'all'), zone:v.zone,from:v.from,to:v.to,view:v.view,grain:v.grain};
     if (command === 'probe' && !v.db) {
       const { probe } = await import('./probe.mjs');
       text(probe());

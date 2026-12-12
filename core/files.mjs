@@ -125,20 +125,27 @@ function* decodedChunks(path, size, result) {
 export function* lines(path, size, start, result = {}) {
   const packed = compressed(path);
   let offset = packed ? 0 : start;
-  let old = Buffer.alloc(0);
+  let pending = [], length = 0;
   const chunks = packed ? decodedChunks(path, size, result) : plainChunks(path, size, start);
   for (const chunk of chunks) {
-    const bytes = old.length ? Buffer.concat([old, chunk]) : chunk;
     let index = 0;
-    let end;
-    while ((end = bytes.indexOf(10, index)) !== -1) {
+    while (index < chunk.length) {
+      const end = chunk.indexOf(10,index);
+      const part = chunk.subarray(index,end === -1 ? chunk.length : end);
+      length += part.length;
+      if (length > MAX_LINE) throw new Error('jsonl_line_too_large');
+      if (end === -1) { pending.push(part); break; }
       const at = offset;
-      offset += end + 1 - index;
-      if (offset > start) yield { at, end: offset, text: bytes.subarray(index, end).toString('utf8').trimEnd() };
+      offset += length + 1;
+      if (offset > start) {
+        // Concatenate a multi-chunk line once, when its terminator arrives.
+        const bytes = pending.length ? Buffer.concat([...pending,part],length) : part;
+        yield { at, end:offset, text:bytes.toString('utf8').trimEnd() };
+      }
+      pending = [];
+      length = 0;
       index = end + 1;
     }
-    old = bytes.subarray(index);
-    if (old.length > MAX_LINE) throw new Error('jsonl_line_too_large');
   }
-  result.incompleteLine = old.length !== 0;
+  result.incompleteLine = length !== 0;
 }

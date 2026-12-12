@@ -113,7 +113,7 @@ export async function reparseHistory(db,database,harness,notify=()=>{}) {
         const count = db.prepare('SELECT count(*) AS n FROM main.usage WHERE source IN (SELECT id FROM replay.sources)').get().n;
         const retained = count-proven;
         const fields = ['at','start','time_basis','grain','status','provider','model','tier','effort','schema','version','basis','input',
-          'output','cache_read','cache_write','reasoning','source_total','total','fields','duration','ttft','reported','currency','write_mode'];
+          'output','cache_read','cache_write','reasoning','source_total','total','fields','duration','ttft','generation_ms','reported','currency','write_mode'];
         db.exec(`UPDATE main.usage AS u SET ${fields.map(key=>key+'=r.'+key).join(',')}
           FROM replay.usage r WHERE u.id=r.id AND u.harness=r.harness AND u.session=r.session
           AND u.source IN (SELECT id FROM replay.sources)`);

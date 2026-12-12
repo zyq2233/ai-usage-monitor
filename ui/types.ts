@@ -1,6 +1,6 @@
 import { uiLocale } from './locale'
 
-export type Ranges = 'today'|'yesterday'|'7'|'30'|'90'|'all'|'custom'
+export type Ranges = 'today'|'yesterday'|'week'|'month'|'7'|'30'|'90'|'all'|'custom'
 export type View = 'overview'|'usage'|'models'|'cache'|'performance'|'sessions'|'records'|'cost'|'rates'|'settings'
 export type Filter = {
   preset: Ranges; granularity: string; zone: string; weekStart: number; unit: string; bucketSize: number
@@ -27,6 +27,7 @@ export type Payment = {id:string;start:number;end:number;currency:string;amount:
   usdCents:string|null;exchangeDate:string|null;exchangeFetched:number|null}
 export type Dashboard = {
   period: Period; summary:Metric; groups:Groups; trends:Trend[]; hasUnknown:number; modelCount:number;sessionCount:number
+  activity:Record<string,string>; projects:number
   previous?:{period:Period;summary:Metric;trends:Trend[]}
   coverage: {historical:number;reference:number;reported:number}
   money: Money[]; payments:Payment[]; costBuckets:Money[]; moneyTrend:{at:number;values:Money[]}[]
@@ -43,7 +44,7 @@ export type Usage = {
   model:string|null; schema:string; version:string|null; basis:string; tier:string|null; effort:string|null
   total:string|null; input:string|null; output:string|null; cache_read:string|null; cache_write:string|null; reasoning:string|null
   source_total:string|null; reported:string|null; currency:string|null; duration:number|null; ttft:number|null
-  write_mode:string|null; loc:number|null; fields:Record<string,string>; historical:Estimate[]; reference:Estimate[]
+  write_mode:string|null; generation_ms:number|null; loc:number|null; fields:Record<string,string>; historical:Estimate[]; reference:Estimate[]
 }
 export type RecordResult = {rows:Usage[];total:number;size:number;page:number;period:Period}
 export type SessionResult = {rows:Group[];total:number;size:number;page:number}
@@ -60,16 +61,16 @@ export type OfficialPricePreview = {
   unmatched:Pick<Rate,'provider'|'model'|'tier'|'currency'|'unit'|'contextMin'|'contextMax'|'cacheCondition'|'writeMode'>[];
   sources:{provider:string;models:string[];url:string;state:'matched'|'unavailable'|'unrecognized'}[]
 }
-export type Preferences = {refresh:number;startUp?:never;startup:boolean;zone:string;weekStart:number;tokenUnit:string;language:'zh-CN'|'en-US';
-  appearance:'dark'|'light'|'system';accent:'violet'|'blue'|'teal'|'amber'}
+export type Preferences = {refresh:number;startup:boolean;allowNetwork:boolean;zone:string;weekStart:number;tokenUnit:string;language:'zh-CN'|'en-US';
+  appearance:'dark'|'light'|'system';accent:'orange'|'violet'|'blue'|'teal'|'amber'}
 export type Progress = {
-  type:string;command:string; code?:string; elapsed?:number; files?:number;processed?:number;inserted?:number
+  type:string;command:string; code?:string; elapsed?:number; files?:number;processed?:number;inserted?:number;updated?:number
   duplicates?:number;issues?:number;errors?:number;deferred?:number; skipped?:number;unchanged?:number
   records?:number;first?:number|null;last?:number|null
   stage?:string;current?:number;total?:number;harness?:string;result?:Progress & {state?:string}
 }
 export type Source = {id:string;root:string;harness:string;enabled:number;status:string;checked:number|null;adapter?:string;
-  detail?:Progress & {schemas?:string[];adapter?:string;parsed?:number;reasons?:Record<string,number>;
+  detail?:Omit<Progress,'issues'> & {issues?:string[];issueCount?:number;schemas?:string[];adapter?:string;parsed?:number;reasons?:Record<string,number>;
     lastParsed?:{parsed:number;inserted:number;reasons:Record<string,number>};
     timestamps?:number;turnDurations?:number;requestDurations?:number;requestTTFT?:number;generationDurations?:number}}
 export type Config = {
@@ -100,21 +101,39 @@ export const names: Record<string,string> = {codex:'Codex',opencode:'OpenCode',a
   input:'输入 Token',output:'输出 Token',cacheRead:'缓存读取',cacheWrite:'缓存写入',reasoning:'推理输出',sourceTotal:'来源总量',total:'总 Token'
 }
 export const zh = (value: string | null | undefined) => value == null ? '未记录' : names[value] ?? value
+const numberFormat=new Intl.NumberFormat(uiLocale,{maximumFractionDigits:2})
+const compactFormat=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2})
 export const exact = (value:string|number|null|undefined) => {
   if (value == null) return '—'
-  return typeof value === 'number' ? Intl.NumberFormat(uiLocale,{maximumFractionDigits:2}).format(value)
-    : /^-?\d+$/.test(value) ? BigInt(value).toLocaleString(uiLocale) : value
+  return typeof value === 'number' ? numberFormat.format(value)
+    : /^-?\d+$/.test(value) ? numberFormat.format(BigInt(value)) : value
 }
 export function token(value:string|null,compact=false) {
   if (value == null) return '—'
   if (!compact || BigInt(value)<10000n) return exact(value)
-  return Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2}).format(Number(value))
+  return compactFormat.format(BigInt(value))
 }
 export const percent = (value:number|null|undefined) => value == null ? '—' : value.toFixed(2)+'%'
 export const seconds = (value:number|null|undefined) => value == null ? '未记录' : (value/1000).toFixed(2)+' s'
-export const timeLabel = (epoch:number|null|undefined,zone:string,long=false) => epoch == null ? '未记录' :
-  new Intl.DateTimeFormat(uiLocale,{timeZone:zone, ...(long?{year:'numeric'}:{}),month:'2-digit',day:'2-digit',
-    hour:'2-digit',minute:'2-digit',second:long?'2-digit':undefined,hourCycle:'h23'}).format(epoch)
+const dateFormats = new Map<string,Intl.DateTimeFormat>()
+export function timeLabel(epoch:number|null|undefined,zone:string,long=false) {
+  if (epoch==null) return '未记录'
+  const key=zone+Number(long)
+  let format=dateFormats.get(key)
+  if (!format) {
+    format=new Intl.DateTimeFormat(uiLocale,{timeZone:zone,...(long?{year:'numeric'}:{}),month:'2-digit',day:'2-digit',
+      hour:'2-digit',minute:'2-digit',second:long?'2-digit':undefined,hourCycle:'h23'})
+    dateFormats.set(key,format)
+  }
+  return format.format(epoch)
+}
+export const dayLabel=(at:number,zone:string)=>new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(at)
+export function shortMoney(value:Money|undefined) {
+  if (!value) return '未记录'
+  const amount=Number(value.amount)
+  if (amount!==0 && Math.abs(amount)<0.01) return value.currency+(amount<0?' > −0.01':' < 0.01')
+  return value.currency+' '+new Intl.NumberFormat(uiLocale,{minimumFractionDigits:2,maximumFractionDigits:2}).format(amount)
+}
 export const moneyLabel = (value:Money|Estimate|undefined) => value ? `${value.currency} ${value.amount}` : '未记录'
 export const errorText = (error:unknown) => {
   const raw = String((error as Error)?.message ?? error)
@@ -122,6 +141,7 @@ export const errorText = (error:unknown) => {
   const known:Record<string,string> = {invalid_date_range:'检查自定义日期的起止范围',invalid_timezone:'请输入有效的 IANA 时区',
     invalid_rate:'检查费率字段、生效日期、价格出处和核验日期',ambiguous_rate_import:'导入文件包含重复费率条件',
     overlapping_rate_context:'同一模型、档位与有效期内的上下文区间相交',
+    network_disabled:'已在显示与隐私中关闭联网查询',
     invalid_rate_import:'无法识别费率 JSON 文件',price_preview_changed:'费率已变化，请重新预览',
     insufficient_pricing_fields:'当前组合缺少适用价格或用量字段',context_outside_rate:'组合同该费率的上下文区间不匹配',
     destination_exists:'目标文件已存在，请选择新文件名',worker_unavailable:'本地数据库工作进程无法启动',

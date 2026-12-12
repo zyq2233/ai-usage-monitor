@@ -104,8 +104,13 @@ export function codexLine(event, state, { path, loc, write }) {
   const payload = event?.payload;
   const at = isoTime(event?.timestamp);
   state.ordinal = (state.ordinal ?? -1) + 1;
+  if (!event || typeof event.type!=='string') { write.issue('invalid_codex_event',loc); return; }
   if (event?.type === 'session_meta' && payload?.id) {
-    if (state.session !== fingerprint(payload.id)) state.turnStarts = {};
+    if (state.session && state.session !== fingerprint(payload.id)) {
+      // Never carry a prior thread's counters, model, or unfinished turn into the next one.
+      for (const key of Object.keys(state)) delete state[key];
+      state.ordinal = 0;
+    }
     const agent = payload.source?.subagent?.thread_spawn;
     const fork = payload.forked_from_id ?? payload.history_base?.forked_from_id;
     state.session = fingerprint(payload.id);
@@ -140,6 +145,7 @@ export function codexLine(event, state, { path, loc, write }) {
     return;
   }
   if (event.type === 'turn.completed' && event.usage) {
+    write.parsed?.();
     const tokens = usage(event.usage);
     if (!tokens) return;
     write.row({ key: `exec:${state.session}:${state.ordinal}`, session: state.session, at, loc,
@@ -154,6 +160,7 @@ export function codexLine(event, state, { path, loc, write }) {
     trackTurn(event.type==='event_msg'?payload?.type:event.type,payload,state,row,write);
   }
   if (event.type === 'token_usage_record') {
+    write.parsed?.();
     const owned = fingerprint(payload?.thread_id);
     const ownsExplicitly = owned && owned === state.session;
     const tokens = usage(payload?.usage);
@@ -187,6 +194,7 @@ export function codexLine(event, state, { path, loc, write }) {
     return;
   }
   if (event.type !== 'event_msg' || payload?.type !== 'token_count' || !payload.info) return;
+  write.parsed?.();
   const totals = usage(payload.info.total_token_usage);
   if (!totals) { write.issue('cumulative_totals_missing',loc); return; }
   const last = usage(payload.info.last_token_usage);

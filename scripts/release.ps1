@@ -31,8 +31,16 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Windows executable branding failed.' }
   $app = (New-Item -ItemType Directory (Join-Path $bundle 'resources/app')).FullName
   $runtimePackages = (New-Item -ItemType Directory (Join-Path $app 'node_modules')).FullName
-  foreach ($piece in @('core','desktop','dist','package.json','package-lock.json')) {
+  # Only ship runtime code and selected assets. Local data and debug output
+  # can otherwise be copied along with a whole source or screenshot directory.
+  foreach ($piece in @('dist','package.json','package-lock.json')) {
     Copy-Item -LiteralPath (Join-Path $project $piece) -Destination $app -Recurse
+  }
+  $core = (New-Item -ItemType Directory (Join-Path $app 'core')).FullName
+  Get-ChildItem -LiteralPath (Join-Path $project 'core') -File -Filter '*.mjs' | Copy-Item -Destination $core
+  $null = New-Item -ItemType Directory -Path (Join-Path $app 'desktop/icons') -Force
+  foreach ($piece in @('desktop/main.cjs','desktop/preload.cjs','desktop/icons/app.ico','desktop/icons/app.png')) {
+    Copy-Item -LiteralPath (Join-Path $project $piece) -Destination (Join-Path $app $piece)
   }
   $scope = (New-Item -ItemType Directory (Join-Path $runtimePackages '@js-temporal')).FullName
   Copy-Item -LiteralPath (Join-Path $project 'node_modules/@js-temporal/polyfill') -Destination $scope -Recurse
@@ -54,10 +62,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $project $nameToCopy) -Destination $bundle
   }
   $bundleDocs = (New-Item -ItemType Directory (Join-Path $bundle 'docs')).FullName
-  foreach ($doc in @('DATA_SOURCES.md','METRICS.md','WINDOWS.md')) {
+  foreach ($doc in @('DATA_SOURCES.md','METRICS.md','WINDOWS.md','ARCHITECTURE.md')) {
     Copy-Item -LiteralPath (Join-Path $project "docs/$doc") -Destination $bundleDocs
   }
-  Copy-Item -LiteralPath (Join-Path $project 'docs/images') -Destination $bundleDocs -Recurse
+  $images = (New-Item -ItemType Directory (Join-Path $bundleDocs 'images')).FullName
+  foreach ($image in @('overview.png','activity.png')) {
+    Copy-Item -LiteralPath (Join-Path $project "docs/images/$image") -Destination $images
+  }
   Set-Content -Encoding ascii -LiteralPath (Join-Path $bundle 'usage.cmd') -Value @'
 @echo off
 setlocal

@@ -366,14 +366,36 @@ JSONL 行无效|Invalid JSONL line
 输入已知来源根目录|Enter the source root directory
 浏览|Browse
 添加来源|Add source
-非 Codex 来源覆盖|Other source coverage
-发现按文件计数。解析按来源条目计数，显示最近一次实际解析的结果。入库按用量记录计数。|Discovery counts files. Parsed counts reflect the latest scan that parsed source entries. Imported counts reflect usage records.
+数据源覆盖|Source coverage
+解析条目取最近一次实际读取的结果。Codex 的响应和快照分别统计，入库时去重。|Counts reflect the last scan that read entries. Codex responses and snapshots are counted separately and deduplicated on import.
+首次累计量中的历史部分无法归入具体时段|Earlier usage in the first total has no precise time
+响应和快照统计范围不同，已按响应计入|Response and snapshot scopes differ. The response was counted
+分叉缺少边界，需按归属标记区分历史|No fork boundary. Ownership markers are needed to separate history
+累计值下降，已从新基线继续|Counter decreased. Tracking resumed from the new baseline
+响应与快照无法核对|Could not reconcile response and snapshot
+响应与快照用量冲突|Response and snapshot usage conflict
+响应标识或计数无效|Invalid response ID or counters
+Codex 事件格式无效|Invalid Codex event
+累计用量缺失|Missing cumulative usage
+继承历史的结束标记缺失|Missing end marker for inherited history
+没有读取权限|Read permission denied
+来源暂时被占用|Source is busy
+来源文件已移动或缺失|Source file was moved or is missing
+无法读取来源|Could not read source
+来源格式不受支持|Unsupported source format
+压缩帧无效|Invalid compressed frame
+压缩块无效|Invalid compressed block
+压缩帧过大|Compressed frame too large
+单条日志过大|Log entry too large
+多个记录标识无法唯一对应|Multiple records match the same identifiers
+来源总量与分项合计不同|Source total differs from the component sum
+同一记录标识对应不同用量|Different usage values for the same record ID
 发现文件|Files found
 解析条目|Entries parsed
 入库（本次 / 累计）|Imported (scan / total)
 计时覆盖|Timing coverage
 时间戳 {0} · 轮次耗时 {1} · 请求耗时 / TTFT / 生成时长 {2} / {3} / {4}|Timestamps {0} · Turn duration {1} · Request duration / TTFT / generation time {2} / {3} / {4}
-跳过原因|Reasons for skipping
+口径与跳过原因|Counting notes and skips
 默认路径未发现可用来源|No source found at the default path
 此来源已禁用|This source is disabled
 扫描与刷新|Scanning and refresh
@@ -715,3 +737,85 @@ USD 等值|USD equivalent
 留空采用当前有效的美元参考费率。订阅支付保留原币。|Leave blank to use current USD reference rates. Payments keep their original currency.
 查看用量与费率依据|View usage and pricing evidence
 查看未覆盖记录|View records without prices
+周二|Tuesday
+周三|Wednesday
+周四|Thursday
+周五|Friday
+周六|Saturday
+每周活跃时段|Weekly activity
+按所选日期累计 Token|Total tokens over the selected dates
+少|Low
+多|High
+查找模型|Find a model
+联网查询已关闭|Online lookups off
+按日期显示整期支付，不随模型或项目筛选。|Full payments for overlapping dates, independent of model and project filters.
+当前仅使用已缓存的公开汇率。|Only cached exchange rates are in use.
+生成时长|Generation time
+正在打开本地账本|Opening your local ledger
+还没有用量记录|No usage yet
+正在扫描本机记录，完成后将自动更新。|Scanning local records. Results will appear when the scan finishes.
+试试其他日期或清除筛选条件。|Try a different date range or clear the filters.
+检查数据源路径，或手动扫描本机记录。|Check source paths or start a local scan.
+朱橙色|Vermilion
+补全记录|Updated
+浏览目录|Browse folders
+选择数据库|Choose database
+备份含用量、来源路径、订阅、费率、设置和别名。文件未加密，请保存在可信位置。|The unencrypted backup includes usage, source paths, subscriptions, rates, preferences and aliases. Keep it in a trusted location.
+删除只影响用量记录。订阅、独立轮次计时和扫描游标会保留。已删除记录不会通过重扫恢复。|Only usage records are deleted. Subscriptions, separate turn timings and scan positions are kept. Rescanning will not bring deleted records back.
+允许查询公开价格与汇率|Allow public price and exchange rate lookups
+开启后，模型价格由你手动检查。显示外币订阅时自动获取公开汇率。关闭后只用本地费率和已有汇率缓存。|When enabled, price checks are manual and exchange rates refresh when you view foreign payments. When off, only local prices and cached exchange rates are used.
+统计|Analytics
+工作记录|Activity
+费用|Billing
+展开导航|Expand sidebar
+收起导航|Collapse sidebar
+快速查找 (Ctrl+K)|Quick find (Ctrl+K)
+快速查找|Quick find
+正在扫描|Scanning
+自动采集|Auto scan
+手动采集|Manual scan
+切换为浅色|Switch to light
+切换为深色|Switch to dark
+页面|Page
+在请求日志中搜索 “|Search the log for “
+日志|Log
+跳转页面、筛选模型或项目|Jump to a page, model or project
+搜索页面、模型和项目|Search pages, models and projects
+↑ ↓ 选择|↑ ↓ Navigate
+打开|Open
+本周|This week
+本月|This month
+本周、本月或自定义日期|This week, this month or custom dates
+全部历史|All time
+返回|Back to
+测试数据|Test data
+停止本次采集|Cancel current scan
+刷新用量|Refresh usage
+刷新用量 ·|Refresh usage ·
+全部数据源|All sources
+搜索|Search
+总量|Total
+较前期|vs. prior
+条用量记录|usage records
+个会话|sessions
+数据源分布|By source
+用量排行|Top usage
+Codex 轮次|Codex turns
+首 Token|First token
+输出 TPS|Output TPS
+轮次耗时含工具执行，输出速度只计有效生成时间。|Turn duration includes tool use. Speed uses only measured generation time.
+请求计时只使用同一请求的时间记录。|Timing requires evidence for the same request.
+轮次排序|Turn order
+最近开始|Most recent
+耗时最长|Longest duration
+首 Token 最慢|Slowest first token
+输出最快|Fastest output
+轮次包含 Codex 事件配对和 OpenCode 助手消息创建到完成的区间。|Turns include paired Codex events and the creation-to-completion time of OpenCode assistant messages.
+缺失|Missing
+性能指标|Metric
+已在显示与隐私中关闭联网查询|Online lookups are turned off in Display and privacy.
+目标页码|Go to page number
+页码|Page
+跳转|Go
+删除范围|Records to delete
+· 此范围有|· Records in this selection

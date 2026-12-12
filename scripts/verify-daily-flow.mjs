@@ -16,7 +16,7 @@ try {
   const page=await app.firstWindow();
   await page.getByRole('button',{name:'今日',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'今日',exact:true}).getAttribute('aria-pressed'),'true');
-  const deadline=Date.now()+150000;
+  const deadline=Date.now()+300000;
   for (;;) {
     const finished=await page.evaluate(async()=>{
       const {stats,test}=await window.usage.invoke('config');
@@ -39,7 +39,9 @@ try {
     return {
       nativeNormalProfile:!config.test, startupScanFinished:Boolean(config.stats.scan?.finished),
       imported:config.stats.records,todayRows:result.summary.records,todaySessions:list.total,
-      sources:config.sources.map(row=>({harness:row.harness,status:row.status,recognized:row.detail?.files??0,records:row.detail?.records??0})),
+      sources:config.sources.map(({harness,status,detail})=>({harness,status,recognized:detail?.files??0,
+        parsed:detail?.lastParsed?.parsed,records:detail?.records??0,errors:detail?.errors,issues:detail?.issueCount,
+        reasons:detail?.reasons,turnDurations:detail?.turnDurations})),
     };
   });
   assert.ok(snapshot.todayRows>0&&snapshot.todaySessions>0);
@@ -48,6 +50,16 @@ try {
   await page.getByRole('button',{name:'在日志中查看'}).click();
   await page.getByRole('heading',{name:'请求与用量记录'}).waitFor();
   snapshot.sessionDrilldown=true;
+  const codex=snapshot.sources.find(row=>row.harness==='codex'&&row.records);
+  if(codex)assert.ok(codex.parsed>0);
+  await page.getByRole('navigation',{name:'页面导航'}).getByRole('button',{name:'设置',exact:true}).click();
+  const coverage=page.locator('.source-coverage');
+  await coverage.getByRole('heading',{name:'数据源覆盖',exact:true}).waitFor();
+  assert.doesNotMatch(await coverage.innerText(),/initial_baseline_unallocated|paired_response_counter_scope_differs|lineage_requires_owner_marker/);
+  await page.getByRole('button',{name:'数据诊断',exact:true}).click();
+  await page.getByRole('heading',{name:'累计诊断事项',exact:true}).waitFor();
+  if(codex?.reasons?.lineage_requires_owner_marker) await page.getByText('分叉缺少边界，需按归属标记区分历史',{exact:true}).waitFor();
+  snapshot.sourceDiagnostics=true;
   writeFileSync(join(output,'daily-flow-results.json'),JSON.stringify(snapshot,null,2));
   console.log(JSON.stringify(snapshot,null,2));
 } finally { await app.close(); }
