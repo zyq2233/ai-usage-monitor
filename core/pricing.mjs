@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { addDecimal, count, decimal, decimalText, identifier, isoTime, json } from './model.mjs';
 import { getSetting, putSetting, transaction } from './storage.mjs';
+import { bundledOpenAIRates } from './official-prices.mjs';
 import { currencyMinorUnits } from './currencies.mjs';
 
 const fields = ['input','cacheRead','cacheWrite','output'];
@@ -147,32 +148,31 @@ export function saveOfficialPrices(db, results, at, fingerprint) {
   });
 }
 
-const checked = '2026-11-29';
-const official = [
-  ['gpt-6.2-astra','8','40','0.4','16','60','0.8'],
-  ['gpt-6.2-sol','2','10','0.1','4','15','0.2'],
-  ['gpt-6-astra','10','50','1','20','75','2'],
-  ['gpt-6.1-sol','2','10','0.1','4','15','0.2'],
-  ['gpt-6.1-terra','1','5','0.05','2','7.5','0.1'],
-  ['gpt-6-luna','0.1','0.5','0.01','0.2','0.75','0.02'],
-];
+const bundledDeepSeekRates = [
+  ['deepseek-flash','peak','0.3','1.2','0.006'],['deepseek-flash','off-peak','0.15','0.6','0.003'],
+  ['deepseek-v4-pro','peak','1.32','3.96','0.044'],['deepseek-v4-pro','off-peak','0.66','1.98','0.022'],
+].map(([model,tier,input,output,cacheRead])=>({provider:'deepseek-official',model,tier,input,output,cacheRead,
+  verified:'2026-11-29',currency:'USD',unit:1000000,writeMode:'unrecorded',source:'https://api-docs.deepseek.com/quick_start/pricing/'}));
+
+const snapshots=Object.groupBy([...bundledOpenAIRates,...bundledDeepSeekRates],row=>row.verified);
+
 export function seedRates(db) {
-  if (getSetting(db,'officialPricing20261129',false)) return;
-  const common={currency:'USD',unit:1000000,kind:'reference',start:checked+'T00:00:00+08:00',verified:checked,writeMode:'unrecorded'};
-  const openai=official.flatMap(([model,input,output,cacheRead,longInput,longOutput,longRead])=>{
-    const base={...common,provider:'openai',model,tier:'standard',source:'https://developers.openai.com/api/docs/models/'+model};
-    return [
-      {...base,input,output,cacheRead,contextMax:'272001'},
-      {...base,input:longInput,output:longOutput,cacheRead:longRead,contextMin:'272001'},
-    ];
-  });
-  const deepseek=[
-    ['deepseek-flash','peak','0.3','1.2','0.006'],['deepseek-flash','off-peak','0.15','0.6','0.003'],
-    ['deepseek-v4-pro','peak','1.32','3.96','0.044'],['deepseek-v4-pro','off-peak','0.66','1.98','0.022'],
-  ].map(([model,tier,input,output,cacheRead])=>({...common,provider:'deepseek-official',model,tier,input,output,cacheRead,
-    source:'https://api-docs.deepseek.com/quick_start/pricing/'}));
-  saveRates(db,[...openai,...deepseek]);
-  putSetting(db,'officialPricing20261129',true);
+  for (const [verified,rows] of Object.entries(snapshots)) {
+    const key='officialPricing'+verified.replaceAll('-','');
+    if (getSetting(db,key,false)) continue;
+    transaction(db,()=>{
+      // Both desktop workers can open the same upgraded ledger simultaneously.
+      if (getSetting(db,key,false)) return;
+      const existing=rates(db);
+      const missing=rows.map(row=>({...row,kind:'reference',start:verified+'T00:00:00+08:00'}))
+        .filter(row=>!existing.some(old=>old.kind===row.kind && old.provider.toLowerCase()===row.provider &&
+          old.model===row.model && old.currency===row.currency && (!old.tier || old.tier.toLowerCase()===row.tier) &&
+          overlaps(old,row)));
+      // Leave edited or explicitly disabled ranges alone, including custom boundaries.
+      if (missing.length) appendRates(db,previewRates(db,missing));
+      putSetting(db,key,true);
+    });
+  }
 }
 
 export function exportRates(db) {

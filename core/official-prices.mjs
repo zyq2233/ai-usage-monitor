@@ -1,15 +1,41 @@
 import { decimal, decimalText } from './model.mjs';
 
-const openAIModels = ['gpt-6.2-astra','gpt-6.2-sol','gpt-6-astra','gpt-6.1-sol','gpt-6.1-terra','gpt-6-luna'];
+// One catalog drives both the offline snapshots and the fixed online allowlist.
+// Each triple is [input, cached input, output] in USD per million text tokens.
+const openAICatalog = [
+  ['gpt-6.3-astra','2026-12-13',['8','0.4','40'],['16','0.8','60']],
+  ['gpt-6.2-astra','2026-11-29',['8','0.4','40'],['16','0.8','60']],
+  ['gpt-6.2-sol','2026-11-29',['2','0.1','10'],['4','0.2','15']],
+  ['gpt-6-astra','2026-11-29',['10','1','50'],['20','2','75']],
+  ['gpt-6.1-sol','2026-11-29',['2','0.1','10'],['4','0.2','15']],
+  ['gpt-6.1-terra','2026-11-29',['1','0.05','5'],['2','0.1','7.5']],
+  ['gpt-6-luna','2026-11-29',['0.1','0.01','0.5'],['0.2','0.02','0.75']],
+];
+const openAIModels = openAICatalog.map(([model])=>model);
 const deepSeekModels = ['deepseek-flash','deepseek-v4-pro'];
 const openAI = 'https://developers.openai.com/api/docs/models/';
 const deepSeek = 'https://api-docs.deepseek.com/quick_start/pricing/';
 const openAIPage = model => openAI+model+'.md';
 export const officialPriceURLs = Object.freeze([...openAIModels.map(openAIPage),deepSeek]);
 const priceText = /^\$([0-9]+(?:\.[0-9]+)?)$/;
-const parsePrice = text => priceText.test(text ?? '') ? decimalText(decimal(text.slice(1))) : null;
+const parsePrice = text => {
+  const value=priceText.test(text ?? '') && decimal(text.slice(1));
+  return value ? decimalText(value) : null;
+};
 const identity = (provider,model,tier) => ({provider,model,tier,currency:'USD',unit:1000000,
   cacheCondition:null,writeMode:'unrecorded',contextMin:null,contextMax:null,cacheWrite:null});
+
+function textRates(model,short,long) {
+  const base={...identity('openai',model,'standard'),source:openAI+model};
+  const amounts=([input,cacheRead,output])=>({input,cacheRead,output});
+  return [
+    {...base,...amounts(short),contextMax:'272001'},
+    {...base,...amounts(long),contextMin:'272001'},
+  ];
+}
+
+export const bundledOpenAIRates = openAICatalog.flatMap(([model,verified,short,long])=>
+  textRates(model,short,long).map(rule=>({...rule,verified})));
 
 function parseOpenAI(doc, model) {
   const title=doc.match(/^# (.+)$/m)?.[1].trim().toLowerCase().replace(/\s+/g,'-');
@@ -19,26 +45,39 @@ function parseOpenAI(doc, model) {
   const rows=[...body.matchAll(/^\| (Input|Cached input|Cache writes|Output) \| (\$[0-9.]+) \| 1M tokens \|\s*$/gm)];
   const amounts=new Map(rows.map(([,label,amount])=>[label,parsePrice(amount)]));
   const input=amounts.get('Input'), output=amounts.get('Output'), cacheRead=amounts.get('Cached input');
-  const context=body.split('\n').filter(line=>/>\s*272K|more than 272K input tokens/i.test(line));
-  const knownContext=context.length===1 && /more than 272K input tokens/i.test(context[0]) &&
-    /(?:input and cache rates double|2x input and cache rates)/i.test(context[0]) &&
-    /1\.5(?:x| times).*?(?:output|short-context rate)/i.test(context[0]) && /full request/i.test(context[0]);
-  if (!input || !output || !cacheRead || rows.length!==amounts.size || !knownContext) return [];
+  if (!input || !output || !cacheRead || rows.length!==amounts.size) return [];
+  const context=body.split('\n').filter(line=>/>\s*272K|more than 272K input tokens|above [\d,]+ input tokens/i.test(line));
+  if (context.length!==1) return [];
+  const note=context[0];
+  const scaled=/more than 272K input tokens/i.test(note) &&
+    /(?:input and cache rates double|2x input and cache rates)/i.test(note) &&
+    /1\.5(?:x| times).*?(?:output|short-context rate)/i.test(note) && /full request/i.test(note);
+  // Newer pages list the actual long-context amounts. They need not be
+  // multiples of the short prices, and an unknown threshold is not a match.
+  const listed=note.match(/above 272,?000 input tokens, long-context rates apply to the entire request\.\s+standard input costs (\$[\d.]+), cached input costs (\$[\d.]+), and output costs (\$[\d.]+) per million tokens\b/i);
+  if (!scaled && !listed) return [];
   const scale = (value,n,d=1n) => {
     const [m,places]=decimal(value);
     return d===2n ? decimalText([m*n*5n,places+1]) : decimalText([m*n,places]);
   };
-  const base={...identity('openai',model,'standard'),source:openAI+model};
-  const short={input,output,cacheRead,contextMax:'272001'}, long={input:scale(input,2n),output:scale(output,3n,2n),
-    cacheRead:scale(cacheRead,2n),contextMin:'272001'};
-  const prices=[{...base,...short},{...base,...long}];
+  const long=listed ? listed.slice(1).map(parsePrice) : [scale(input,2n),scale(cacheRead,2n),scale(output,3n,2n)];
+  if (long.some(value=>value==null)) return [];
+  const prices=textRates(model,[input,cacheRead,output],long);
   const cacheWrite=amounts.get('Cache writes');
-  if (cacheWrite && /cache(?:-| )write prices?(?: shown)? (?:is for|use) 30[- ]minute/i.test(body)) {
-    const cash={...base,writeMode:'exclusive',cacheCondition:'30m'};
-    prices.push({...cash,...short,cacheWrite},{...cash,...long,cacheWrite:scale(cacheWrite,2n)});
+  const addWrite=(base,cacheCondition,amount)=>{
+    if(amount) prices.push({...base,writeMode:'exclusive',cacheCondition,cacheWrite:amount});
+  };
+  if (cacheWrite && /cache(?:-| )write prices?(?: shown)? (?:is for|use|covers) 30[- ]minute/i.test(body)) {
+    addWrite(prices[0],'30m',cacheWrite);
+    if (scaled) addWrite(prices[1],'30m',scale(cacheWrite,2n));
   }
   const twelve=body.match(/12-hour cache write costs (\$[0-9.]+) per million tokens for short-context requests at Standard pricing/i)?.[1];
-  if (parsePrice(twelve)) prices.push({...base,...short,writeMode:'exclusive',cacheCondition:'12h',cacheWrite:parsePrice(twelve)});
+  addWrite(prices[0],'12h',parsePrice(twelve));
+  const longWrites=listed && note.match(/cache writes cost (\$[\d.]+) for 30 minutes or (\$[\d.]+) for 12 hours per million tokens\b/i);
+  if (longWrites) {
+    addWrite(prices[1],'30m',parsePrice(longWrites[1]));
+    addWrite(prices[1],'12h',parsePrice(longWrites[2]));
+  }
   return prices;
 }
 

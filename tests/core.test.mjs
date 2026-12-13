@@ -15,7 +15,8 @@ import { range, bucketer, previousRange } from '../core/time.mjs';
 import { addPayment, editPayment, removePayment, calculate, priceIndex, estimates, previewOfficialPrices, previewRates, rates,
   saveOfficialPrices, saveRates, seedRates } from '../core/pricing.mjs';
 import { currencyCodes, currencyMinorUnits } from '../core/currencies.mjs';
-import { checkOfficialPrices } from '../core/official-prices.mjs';
+import { checkOfficialPrices, officialPriceURLs } from '../core/official-prices.mjs';
+import { createService } from '../core/service.mjs';
 import { catalogSettings, savePreferences } from '../core/settings.mjs';
 import { exchangeRateURL, fetchExchangeRates, saveExchangeRates } from '../core/exchange-rates.mjs';
 import { deleteHistory, previewDeletion, rename, reparseHistory, restoreStore } from '../core/maintenance.mjs';
@@ -518,11 +519,12 @@ test('2.0.1 · official prices use fixed unauthenticated requests and append onl
       return new Response(sample,{headers:{'Content-Type':'text/markdown'}});
     return new Response('',{status:503});
   });
-  assert.equal(new Set(hit).size,7);
+  assert.deepEqual(new Set(hit),new Set(officialPriceURLs));
+  assert.ok(hit.includes('https://developers.openai.com/api/docs/models/gpt-6.3-astra.md'));
   assert.ok(hit.every(url=>['developers.openai.com','api-docs.deepseek.com'].includes(new URL(url).host)));
   assert.equal(results.filter(r=>r.state==='matched').length,1);
   assert.equal(results.filter(r=>r.state==='unrecognized').length,1);
-  assert.equal(results.filter(r=>r.state==='unavailable').length,5);
+  assert.equal(results.filter(r=>r.state==='unavailable').length,officialPriceURLs.length-2);
   const at=Date.now(), before=rates(db), preview=previewOfficialPrices(db,results,at);
   assert.equal(preview.changed.length,2);
   assert.deepEqual(preview.changed.map(p=>p.after.input).sort(),['3','6']);
@@ -538,7 +540,83 @@ test('2.0.1 · official prices use fixed unauthenticated requests and append onl
   const effective=previewOfficialPrices(db,results,Date.now());
   assert.equal(effective.unchanged,2);
   assert.equal(effective.changed.length,0);
-  assert.equal(hit.length,7);
+  assert.equal(hit.length,officialPriceURLs.length);
+});
+
+test('GPT-6.3 Astra · older ledgers and restored backups get the two missing reference ranges exactly once',async t=>{
+  const {db,root}=setup(t);
+  putSetting(db,'officialPricing20261129',true);
+  const model='gpt-6.3-astra';
+  saveRates(db,[rate({provider:'openai',model,kind:'historical'})]);
+  const original=rates(db);
+  const old=join(root,'previous.sqlite');
+  backupStore(db,old);
+  seedRates(db);
+  const rules=rates(db);
+  assert.equal(rules.length,original.length+2);
+  seedRates(db);
+  assert.deepEqual(rates(db),rules);
+  const index=priceIndex(db);
+  const request={provider:'openai',model,grain:'request',tier:'priority',input:272000n,output:1000n,cache_read:100000n};
+  const at=Date.parse('2026-12-13T12:00:00Z');
+  const price=overrides=>estimates(index,{...request,...overrides},'reference',at);
+  assert.equal(price({})[0].amount,'1.456');
+  assert.equal(price({input:272001n,tier:'default'})[0].amount,'2.892016');
+  assert.deepEqual(price({model:model+'-other'}),[]);
+  assert.deepEqual(price({provider:'other'}),[]);
+  assert.deepEqual(price({grain:'session_delta'}),[]);
+  assert.deepEqual(price({cache_write:100n}),[]);
+  assert.deepEqual(estimates(index,request,'reference',Date.parse('2026-12-01T12:00:00Z')),[]);
+  const service=createService(join(root,'restored.sqlite'),{test:true});
+  try {
+    await service.invoke('restore',{path:old});
+    const restored=await service.invoke('rates');
+    assert.equal(restored.filter(r=>r.model===model && r.kind==='reference').length,2);
+    assert.deepEqual(restored.filter(r=>r.kind==='historical'),original);
+  } finally { service.close(); }
+});
+
+test('GPT-6.3 Astra · bundled rates respect custom and disabled rules on upgrade',t=>{
+  const {db}=setup(t);
+  putSetting(db,'officialPricing20261129',true);
+  const custom=rate({provider:'openai',model:'gpt-6.3-astra',kind:'reference',tier:'standard',contextMax:'272001',
+    input:'9',writeMode:'unrecorded',cacheWrite:null});
+  saveRates(db,[custom,{...custom,contextMax:null,contextMin:'272001',disabled:true}]);
+  const before=rates(db);
+  seedRates(db);
+  assert.deepEqual(rates(db),before);
+});
+
+test('GPT-6.3 Astra · read explicit long-context prices and reject conflicting or incomplete evidence',async t=>{
+  const {db}=setup(t);
+  seedRates(db);
+  const sample=['# GPT-6.3 Astra','## Pricing','### Text tokens',
+    '| Input | $8 | 1M tokens |','| Cached input | $0.40 | 1M tokens |','| Cache writes | $10 | 1M tokens |',
+    '| Output | $40 | 1M tokens |','- The cache write price covers 30 minutes of retention.',
+    '- Above 272,000 input tokens, long-context rates apply to the entire request. Standard input costs $17, cached input costs $0.85, and output costs $62 per million tokens. Cache writes cost $21 for 30 minutes or $42 for 12 hours per million tokens.',
+    '## Other prices','| Input | $3 | 1M tokens |'].join('\n');
+  const fetchModel=async text=>{
+    const replies=await checkOfficialPrices(url=>url.endsWith('/gpt-6.3-astra.md')
+      ? new Response(text,{headers:{'Content-Type':'text/markdown; charset=utf-8'}})
+      : new Response('',{status:503}));
+    return replies.find(r=>r.models.includes('gpt-6.3-astra'));
+  };
+  const match=await fetchModel(sample);
+  assert.equal(match.state,'matched');
+  const long=match.rates.filter(r=>r.contextMin==='272001');
+  assert.deepEqual(long.map(r=>r.cacheWrite),[null,'21','42']);
+  const preview=previewOfficialPrices(db,[match],Date.parse('2026-12-14T00:00:00Z'));
+  assert.equal(preview.unchanged,1);
+  assert.equal(preview.changed.length,1);
+  const {before,after}=preview.changed[0];
+  assert.deepEqual([before.input,before.cacheRead,before.output],['16','0.8','60']);
+  assert.deepEqual([after.input,after.cacheRead,after.output],['17','0.85','62']);
+  assert.equal(after.contextMin,'272001');
+  for(const changed of [sample.replace('272,000','300,000'),sample.replace('6.3','6.2'),
+    sample.replace('$0.85','unavailable'),sample.replace('entire request','excess tokens'),
+    sample.replace('### Text tokens','### Text tokens\n| Input | $9 | 1M tokens |')]){
+    assert.equal((await fetchModel(changed)).state,'unrecognized');
+  }
 });
 test('2.2.0 · appearance and language default for existing profiles and persist independently',t=>{
   const {db}=setup(t);

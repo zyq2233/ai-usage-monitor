@@ -1,6 +1,6 @@
 {
   "name": "ai-usage-monitor",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "private": true,
   "description": "Local AI usage, cost and performance monitor",
   "author": "AI Usage Monitor",

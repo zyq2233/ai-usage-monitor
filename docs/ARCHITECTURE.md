@@ -1,6 +1,6 @@
 # 架构与维护
 
-桌面和命令行共用一个 Node.js 核心。应用只读访问来源，持久化数据写入自己的 SQLite 账本。2.2.0 沿用第 7 版数据库结构。
+桌面和命令行共用一个 Node.js 核心。应用只读访问来源，持久化数据写入自己的 SQLite 账本。2.2.1 沿用第 7 版数据库结构。
 
 | 责任 | 入口 | 修改时应验证的行为 |
 | --- | --- | --- |
@@ -11,6 +11,8 @@
 | 计价 | `core/pricing.mjs`、`core/official-prices.mjs`、`core/exchange-rates.mjs`、`core/currencies.mjs` | 费率版本按范围匹配。以整数和小数位数计算，最后在展示边界格式化。公开价格需要确认后才写入，汇率失败时保留可用缓存。 |
 | 维护 | `core/maintenance.mjs`、`core/probe.mjs` | 恢复前检查备份并保留恢复副本，重解析使用暂存库。删除范围独立于导出范围，先预览再校验记录指纹。 |
 | 界面 | `ui/main.tsx`、`ui/navigation.tsx`、`ui/components.tsx`、`ui/dataViews.tsx` 和各页组件 | 页面共享时间与筛选状态。图表下钻应保留筛选及返回路径。文案修改同步更新 `ui/en.tsv`，两种语言由 Vite 分别构建。 |
+
+OpenAI 模型目录由 `core/official-prices.mjs` 维护，供离线参考价和公开查询地址共用。新增模型时填写新的核验日期，保留旧快照的日期。首次打开或恢复账本时，`seedRates` 按快照日期在事务内补齐未覆盖区间，保留已有规则。在线查询得到的价格变动仍须手动确认。
 
 ## 本地验证
 

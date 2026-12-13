@@ -30,6 +30,10 @@
 
 ## 随附价格快照
 
+2026-12-13 新增 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) 的标准档文本参考价。每百万 Token 以 USD 计，普通输入、缓存读取、输出依次为 8、0.40、40。输入超过 272,000 Token 时，整条请求分别使用 16、0.80、60。参考等价值按标准价比较各档请求，实际订阅支付和历史费率单独记录。
+
+升级或恢复旧备份时，应用离线补入缺失的参考区间，保留已有的自定义和停用规则。已有请求可直接按当前参考价重算，无需重新扫描。
+
 2026-11-29 的参考快照覆盖 GPT-6.2 Astra、GPT-6.2 Sol、GPT-6 Astra、GPT-6.1 Sol、GPT-6.1 Terra 和 GPT-6 Luna 的标准档文本费率，分别保存 ≤272,000 与更长输入的规则。输入 Token 用于已确认请求的上下文区间选择。缓存写入缺少保留期等适用条件时，相关金额保持未覆盖。 [OpenAI API 官方定价](https://developers.openai.com/api/docs/pricing)
 
 DeepSeek Flash 与 DeepSeek V4 Pro 的峰值、谷值作为显式费率进入本地计算器。应用缺少可核验的中国法定节假日表，因此现有版本保留手动选档，并把缺少适用价格的记录列入覆盖缺口。 [DeepSeek API 官方定价](https://api-docs.deepseek.com/quick_start/pricing/)

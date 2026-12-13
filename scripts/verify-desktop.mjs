@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { buildDemo } from './demo.mjs';
 import { openStore } from '../core/storage.mjs';
+import { officialPriceURLs } from '../core/official-prices.mjs';
 
 const cli = remote => process.argv.find(value=>value.startsWith(remote+'='))?.slice(remote.length+1);
 const packaged=cli('--packaged');
@@ -296,14 +297,16 @@ try {
     if (name==='设置') {
       const scan=window.getByRole('button',{name:'立即扫描'});
       await scan.click();
-      await scan.waitFor({timeout:15000});
       const coverage=window.locator('section.panel').filter({has:window.getByRole('heading',{name:'数据源覆盖'})});
       for(const name of ['发现文件','解析条目','入库（本次 / 累计）','口径与跳过原因'])
         await coverage.getByRole('columnheader',{name}).waitFor();
       const sourceRow=coverage.getByRole('row').filter({has:window.getByRole('cell',{name:'Codex',exact:true})});
+      // The scan button may still be visible before the worker posts its first event.
+      // Wait for the refreshed coverage from all 63 backfilled demo turns.
+      await sourceRow.getByRole('cell').nth(4).filter({hasText:/轮次耗时 63\b/}).waitFor({timeout:15000});
+      await scan.waitFor({timeout:15000});
       const parsed=Number((await sourceRow.getByRole('cell').nth(2).innerText()).replaceAll(',',''));
       assert.ok(parsed>0);
-      assert.match(await sourceRow.getByRole('cell').nth(4).innerText(),/轮次耗时 [1-9]/);
       safeCheck('scan from installed UI');
       safeCheck('coverage for all four sources, including Codex usage events and paired turn timing');
     }
@@ -327,6 +330,10 @@ try {
   const checkPrice=window.getByRole('button',{name:'检查官方价格更新',exact:true});
   const official=window.locator('section.panel').filter({has:window.getByRole('heading',{name:'官方价格更新预览',exact:true})});
   const beforeOfficial=await prices();
+  const astra=window.locator('.rate-list tbody tr').filter({hasText:'gpt-6.3-astra'});
+  await astra.filter({hasText:'≤272,000'}).waitFor();
+  await astra.filter({hasText:'≥272,001'}).waitFor();
+  assert.equal(await astra.count(),2);
   await checkPrice.click();
   await official.waitFor({timeout:25000});
   await official.getByText('官方来源与匹配范围').click();
@@ -334,7 +341,8 @@ try {
   await officialSources.last().waitFor();
   result.officialRealPages=(await officialSources.allTextContents()).filter(text=>text.includes('已识别')).length;
   result.officialRealHttp=await app.evaluate(()=>globalThis.qaPriceRequests.map(({status,error})=>({status,error})));
-  assert.equal(result.officialRealPages,7);
+  assert.equal(result.officialRealPages,officialPriceURLs.length);
+  assert.match(await officialSources.filter({hasText:'gpt-6.3-astra'}).innerText(),/已识别/);
   assert.deepEqual(await prices(),beforeOfficial);
   await official.getByRole('button',{name:'关闭预览'}).click();
   const fixture='# GPT-6.2 Sol\n\n## Pricing\n\n### Text tokens\n| Input | $3 | 1M tokens |\n| Cached input | $0.1 | 1M tokens |\n| Output | $10 | 1M tokens |\n\n- For requests with more than 272K input tokens, input and cache rates double and output costs 1.5 times the short-context rate for the full request.';
@@ -350,7 +358,7 @@ try {
   assert.equal(afterOfficial.length,beforeOfficial.length+2);
   assert.ok(beforeOfficial.every(row=>afterOfficial.some(saved=>saved.id===row.id)));
   const requests=await app.evaluate(()=>globalThis.qaPriceRequests);
-  assert.equal(requests.length,14);
+  assert.equal(requests.length,officialPriceURLs.length*2);
   assert.equal(requests.length,count);
   assert.ok(requests.every(v=>['developers.openai.com','api-docs.deepseek.com'].includes(new URL(v.url).host)&&
     v.method==='GET'&&v.credentials==='omit'&&v.redirect==='error'&&!v.hasBody&&!v.hasHeaders));

@@ -64,8 +64,11 @@ export function createService(path, { test = false } = {}) {
     backup: ({path},context) => {
       context.notify({stage:'backup'}); backupStore(db,path); return {saved:true};
     },
-    restore: ({path:incoming},context) => restoreStore(db,incoming,
-      join(dirname(path),'recovery-'+Date.now()+'.sqlite'),context.notify),
+    restore: ({path:incoming},context) => {
+      const result=restoreStore(db,incoming,join(dirname(path),'recovery-'+Date.now()+'.sqlite'),context.notify);
+      seedRates(db);
+      return result;
+    },
     export: ({path,format,filter},context) => exportUsage(db,filter,path,format,context.notify),
     historyPreview: ({filter}) => previewDeletion(db,filter),
     historyDelete: ({filter,fingerprint}) => deleteHistory(db,filter,fingerprint),
