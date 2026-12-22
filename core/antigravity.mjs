@@ -72,11 +72,20 @@ function decoded(blob, type) {
   const mirrors = primary?.ids.length ? retry.findIndex(item => item.ids.some(id => primary.ids.includes(id))) : -1;
   if (mirrors >= 0) retry.splice(mirrors,1);
   const modelInfo = gen ? null : root.child(24);
+  // Desktop steps carry the timing for matching generation counters.
+  const start = gen ? null : stamp(root.child(1));
+  const first = gen ? null : stamp(root.child(6));
+  const end = gen ? null : stamp(root.child(8));
+  const duration = start != null && end != null && end >= start ? end-start : null;
+  const ttft = duration != null && first != null && first >= start && first <= end ? first-start : null;
   return {
     primary, retry,
     model: gen ? root.text(19) ?? root.text(21) : modelInfo?.text(12) ?? modelInfo?.text(8),
     modelCode: gen ? root.n(3) : modelInfo?.n(1),
-    at: gen ? stamp(root.child(9)?.child(4)) : stamp(root.child(8) ?? root.child(1)),
+    at: gen ? stamp(root.child(9)?.child(4)) : end ?? start,
+    timing: gen ? {} : { start, duration, ttft,
+      generationMs:ttft != null && duration>ttft ? duration-ttft : null,
+      timeBasis:end != null ? 'step_end' : start != null ? 'step_start' : 'unknown' },
   };
 }
 
@@ -110,7 +119,7 @@ export function antigravityReader(db, session) {
           const model = (item.modelCode == null || item.modelCode === value.modelCode ? value.model : null)
             ?? (item.modelCode > 0n ? `model-code:${item.modelCode}` : null);
           write.row({key:item.ids[0] ?? `row:${session}:${type}:${row.idx}:${index}`, identities:item.ids,
-            session, at:value.at, loc:row.locator, model,
+            session, at:value.at, loc:row.locator, model, ...(index===0 ? value.timing : {}),
             provider:item.providerCode > 0n ? `provider-code:${item.providerCode}` : null,
             grain:'request', status:index ? 'failed' : 'unknown', schema:this.schema,
             basis:type, tokens:item.tokens, writeMode:'exclusive',

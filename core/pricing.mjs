@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { addDecimal, count, decimal, decimalText, identifier, isoTime, json } from './model.mjs';
 import { getSetting, putSetting, transaction } from './storage.mjs';
-import { bundledOpenAIRates } from './official-prices.mjs';
+import { bundledGeminiRates, bundledOpenAIRates } from './official-prices.mjs';
 import { currencyMinorUnits } from './currencies.mjs';
 
 const fields = ['input','cacheRead','cacheWrite','output'];
@@ -154,7 +154,7 @@ const bundledDeepSeekRates = [
 ].map(([model,tier,input,output,cacheRead])=>({provider:'deepseek-official',model,tier,input,output,cacheRead,
   verified:'2026-11-29',currency:'USD',unit:1000000,writeMode:'unrecorded',source:'https://api-docs.deepseek.com/quick_start/pricing/'}));
 
-const snapshots=Object.groupBy([...bundledOpenAIRates,...bundledDeepSeekRates],row=>row.verified);
+const snapshots=Object.groupBy([...bundledOpenAIRates,...bundledDeepSeekRates,...bundledGeminiRates],row=>row.verified);
 
 export function seedRates(db) {
   for (const [verified,rows] of Object.entries(snapshots)) {
@@ -208,6 +208,60 @@ export function priceIndex(db) {
   return mapping;
 }
 
+// Price equivalents only. Keep the exact provider/model on the ledger for
+// source attribution, historical costs, and any provider-specific overrides.
+const equivalents = new Map();
+function addEquivalents(provider,model,names) {
+  const target=Object.freeze({provider,model});
+  for (const name of names) equivalents.set(name,target);
+}
+addEquivalents('deepseek-official','deepseek-flash',[
+  'deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp',
+  'deepseek-v4.1-flash','deepseek-v4.1-flash-free','deepseek-v4.1-flash-1214',
+]);
+addEquivalents('deepseek-official','deepseek-v4-pro',['deepseek-v4-pro','deepseek-v4-pro-0813']);
+for (const {model} of bundledGeminiRates) {
+  const names=model==='gemini-helium' ? [model,'gemini-4-helium'] : [model];
+  const variants=names.flatMap(name=>['low','medium','high','xhigh'].flatMap(level=>
+    [name+'-'+level,name+'-tiered-'+level]));
+  addEquivalents('google',model,[...names,...variants]);
+}
+
+export function referenceIdentity(provider,model) {
+  // Numeric enums are only meaningful inside the matching provider namespace.
+  if (model==='model-code:1532' && (provider==='provider-code:24' || provider==='google'))
+    return equivalents.get('gemini-4-neon');
+  return equivalents.get(model) ?? {provider,model};
+}
+
+// The SQL shortcut in dashboard must also recognise a view containing only
+// aliases, even when the underlying price table has no row for those names.
+export function eligiblePriceModels(index) {
+  const models=new Set([...index.keys()].map(key=>JSON.parse(key)[2]));
+  for (const [name,target] of equivalents) if (models.has(target.model)) models.add(name);
+  if (models.has('gemini-4-neon')) models.add('model-code:1532');
+  return models;
+}
+
+// China State Council holiday intervals (MMDD, inclusive). DeepSeek uses
+// weekdays and UTC hours, so weekend make-up workdays stay off-peak.
+const holidays = {
+  2026:[[101,103],[215,223],[404,406],[501,505],[619,621],[925,927],[1001,1007]],
+  2027:[[101,103],[205,213],[403,405],[501,505],[609,609],[915,915],[1001,1007]],
+};
+function deepSeekTier(at) {
+  if (at==null) return null;
+  const time=new Date(Number(at));
+  const hour=time.getUTCHours(), day=time.getUTCDay();
+  if (!Number.isFinite(hour)) return null;
+  if (day===0 || day===6 || hour<1 || (hour>=4 && hour<6) || hour>=10) return 'off-peak';
+  // These UTC windows always fall on the same calendar date in China.
+  const schedule=holidays[time.getUTCFullYear()];
+  if (!schedule) return null;
+  const date=(time.getUTCMonth()+1)*100+time.getUTCDate();
+  return schedule.some(([from,to])=>from<=date && date<=to) ? 'off-peak' : 'peak';
+}
+
 // Keep amounts as [integer, scale] until the final display or export boundary.
 // A valid unit price may gain six decimal places when divided by one million.
 function valueTokens(rule, tokens) {
@@ -248,35 +302,47 @@ function displayEstimate({rateId,amount,currency,breakdown,savings}) {
 
 function estimateAmounts(index,row,kind,selection) {
   if (!row.provider || !row.model || row.grain === 'session_total' || (kind === 'historical' && row.at == null)) return [];
-  const set = index.get(json([kind,row.provider.toLowerCase(),row.model]));
-  if (!set) return [];
+  const provider=row.provider.toLowerCase();
+  const exact=index.get(json([kind,provider,row.model]));
+  const target=kind==='reference' ? referenceIdentity(provider,row.model) : null;
+  const shared=target && (target.model!==row.model || target.provider!==provider)
+    ? index.get(json([kind,target.provider,target.model])) : null;
+  if (!exact && !shared) return [];
   const at = kind === 'historical' ? Number(row.at) : selection ?? Date.now();
+  // Select the rate version at the reference date, but the peak window at
+  // the event time, independent of the user's display zone and scan date.
+  const timedTier=target?.provider==='deepseek-official' && equivalents.has(target.model)
+    ? deepSeekTier(row.at) : null;
+  const tier=kind==='reference' ? 'standard' : row.tier?.toLowerCase();
   const currencies = new Map();
-  const blocking = new Map();
-  for (const rule of set) {
+  const blocking = new Set();
+  const rules=exact && shared ? [...exact,...shared] : exact ?? shared;
+  for (const rule of rules) {
     if (at < rule.since || (rule.until != null && at >= rule.until)) continue;
-    if (rule.tier && rule.tier.toLowerCase() !== (kind === 'reference' ? 'standard' : row.tier?.toLowerCase())) continue;
+    const scheduled=timedTier && rule.tier?.toLowerCase()===timedTier;
+    if (rule.tier && rule.tier.toLowerCase()!==tier && !scheduled) continue;
     if ((rule.min != null || rule.max != null) && (row.grain!=='request' || row.input == null ||
       (rule.min != null && row.input < rule.min) || (rule.max != null && row.input >= rule.max))) continue;
     const scope = rule.scope;
     if (blocking.has(scope)) continue;
-    blocking.set(scope,true);
-    if (!rule.disabled) {
-      const value=valueTokens(rule,{
-        input:row.input,output:row.output,cacheRead:row.cache_read,cacheWrite:row.cache_write,
-      });
-      if(value) {
-        const candidates = currencies.get(rule.currency) ?? [];
-        candidates.push({value,priority:rule.tier?1:0});
-        currencies.set(rule.currency,candidates);
-      }
-    }
+    blocking.add(scope);
+    // Exact user rules (including disabled ones) take precedence over shared
+    // list prices. Standard overrides take precedence over automatic bands.
+    const isExact=rule.provider.toLowerCase()===provider && rule.model===row.model;
+    const priority=(isExact ? 3 : 0) + (scheduled ? 0 : rule.tier ? 2 : 1);
+    const previous=currencies.get(rule.currency);
+    if (previous && priority<previous.priority) continue;
+    const value=rule.disabled ? null : valueTokens(rule,{
+      input:row.input,output:row.output,cacheRead:row.cache_read,cacheWrite:row.cache_write,
+    });
+    // Outside shared/scheduled pricing, retain the original fallback to
+    // other applicable tiers when a specific price cannot be calculated.
+    if (!value && !shared && !timedTier) continue;
+    const choices=previous?.priority===priority ? previous.choices : [];
+    currencies.set(rule.currency,{priority,choices});
+    if (value) choices.push(value);
   }
-  return [...currencies.values()].flatMap(rows=>{
-    const priority=Math.max(...rows.map(row=>row.priority));
-    const choices=rows.filter(row=>row.priority===priority);
-    return choices.length===1?[choices[0].value]:[];
-  });
+  return [...currencies.values()].flatMap(({choices})=>choices.length===1 ? choices : []);
 }
 
 export function calculate(db,{id,input,output,cacheRead,cacheWrite,cacheCondition,budget}) {

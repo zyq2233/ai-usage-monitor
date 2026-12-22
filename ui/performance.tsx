@@ -76,7 +76,19 @@ const reasonText=(codes:Record<string,number>)=>Object.entries(codes).map(([code
 export function PerformancePage(props:PageProps) {
   const {data,filter,change,go,action,info,timingBusy}=props
   const p=data.performance
-  const [focus,setFocus]=useState<keyof Performance>(()=>p.codexDuration.n?'codexDuration':p.turn.n?'turn':p.request.n?'request':'codexDuration')
+  const allowCodex=(!filter.harness||filter.harness==='codex')&&(!filter.grain||filter.grain==='turn')
+  const showCodex=allowCodex&&(filter.harness==='codex'||p.codexDuration.n>0||data.groups.harness.some(row=>row.key==='codex'))
+  const mainMetrics=showCodex?codexMetrics:p.turn.n&&!p.request.n?['turn'] as const:requestMetrics
+  const metrics=(Object.keys(perfLabel) as (keyof Performance)[]).filter(key=>
+    !(codexMetrics as readonly string[]).includes(key)||showCodex)
+  const [selection,setSelection]=useState<{key:keyof Performance;scope:string}>()
+  const scope=JSON.stringify([filter.harness,filter.grain,filter.models])
+  const focus=selection?.scope===scope&&metrics.includes(selection.key)?selection.key:
+    mainMetrics.find(key=>p[key].n)??metrics.find(key=>p[key].n)??mainMetrics[0]
+  const setFocus=(key:keyof Performance)=>setSelection({key,scope})
+  const hasTiming=metrics.some(key=>p[key].n)
+  const source=filter.harness?info.harnesses[filter.harness]:''
+  const recordsFilter={...filter,grain:filter.grain??(showCodex||mainMetrics[0]==='turn'?'turn':'request')}
   const [busy,setBusy]=useState(false)
   const [result,setBackfill]=useState<TimingBackfill|null>(null)
   const backfill=result??info.lastTimingBackfill
@@ -97,22 +109,23 @@ export function PerformancePage(props:PageProps) {
     {key:'dates',label:'覆盖日期',cell:r=>coverageDate(r.sample,filter.zone)},
   ]
   return <>
-    <Panel className="perf-head" title="Codex 轮次性能" actions={<>
-      {filter.preset!=='all'&&<button onClick={()=>change({preset:'all',granularity:'day'})}>查看全部历史</button>}
-      <button className="primary" disabled={busy||timingBusy} onClick={fill}>{busy||timingBusy?'正在读取历史…':'回填 Codex 计时'}</button>
+    <Panel className="perf-head" title={showCodex?'Codex 轮次性能':[source,mainMetrics[0]==='turn'?'轮次性能':'请求级性能'].filter(Boolean).join(' · ')} actions={<>
+      {filter.preset!=='all'&&<button onClick={()=>change({preset:'all',bucketAt:undefined,granularity:'day'})}>查看全部历史</button>}
+      {showCodex&&<button className="primary" disabled={busy||timingBusy} onClick={fill}>{busy||timingBusy?'正在读取历史…':'回填 Codex 计时'}</button>}
     </>}>
       <div className="panel-body">
-        <Cards cards={codexMetrics.map(key=>({
-          label:perfLabel[key],value:perfValue(key,p[key].mean),
+        <Cards cards={mainMetrics.map(key=>({
+          label:perfLabel[key]+(showCodex?'':' · P50'),value:perfValue(key,showCodex?p[key].mean:p[key].p50),
           note:exact(p[key].n)+' 个有效样本 · '+coverageDate(p[key],filter.zone),active:focus===key,onClick:()=>setFocus(key)
         }))}/>
-        {backfill&&<p role="status">最近回填读取 {backfill.checked} / {backfill.files} 份文件，{backfill.turnTPS} 次配对带输出 TPS，新增或补全 {backfill.written} 条。</p>}
-        {!p.codexDuration.n&&!p.turnTTFT.n&&!p.turnTPS.n&&<p className="muted">当前范围没有已配对的 Codex 轮次。可查看全部历史，或从仍可读的本地日志回填。</p>}
+        {showCodex&&backfill&&<p role="status">最近回填读取 {backfill.checked} / {backfill.files} 份文件，{backfill.turnTPS} 次配对带输出 TPS，新增或补全 {backfill.written} 条。</p>}
+        {showCodex&&!p.codexDuration.n&&!p.turnTTFT.n&&!p.turnTPS.n&&<p className="muted">当前范围没有已配对的 Codex 轮次。可查看全部历史，或从仍可读的本地日志回填。</p>}
       </div>
     </Panel>
-    <div className="grid wide-left">
+    {!showCodex&&!hasTiming&&<div className="coverage-note">{data.summary.records?'当前记录有用量，但缺少可配对的计时事件。扫描仍保留的原始日志可补全计时。':'当前筛选范围没有计时记录。'}</div>}
+    {(showCodex||hasTiming)&&<><div className="grid wide-left">
       <Panel title={perfLabel[focus]+'趋势'} actions={<><select aria-label="性能指标" value={focus} onChange={e=>setFocus(e.target.value as keyof Performance)}>
-        {Object.entries(perfLabel).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select>
+        {metrics.map(id=><option key={id} value={id}>{perfLabel[id]}</option>)}</select>
         <select aria-label="性能粒度" value={filter.grain??''} onChange={e=>change({grain:e.target.value||undefined})}>
         <option value="">所有记录粒度</option><option value="request">请求级</option><option value="turn">轮次级</option></select></>}>
         <TimePlot rows={data.perfTrend} filter={filter} series={series} height={205} zoom empty="所选范围未记录匹配的计时字段"/>
@@ -126,21 +139,24 @@ export function PerformancePage(props:PageProps) {
       <div className="panel-body">
         <p>{perfEvidence[focus]}</p>
         {focus==='turnTPS'&&Object.keys(data.turnTPSReasons).length>0&&<p className="muted">{reasonText(data.turnTPSReasons)}</p>}
-        {backfill&&Object.keys(backfill.reasons).length>0&&<details><summary>历史回填诊断</summary>{reasonText(backfill.reasons)}</details>}
+        {(!filter.harness||filter.harness==='antigravity')&&<p className="muted">Antigravity 以步骤起止计时。输出速率按首 Token 至结束的非推理输出计算，工具调用集中返回时可能偏高。</p>}
+        {(!filter.harness||filter.harness==='opencode')&&<p className="muted">OpenCode 从助手消息创建计至流式输出完成，排除之后的工具耗时。</p>}
+        {showCodex&&backfill&&Object.keys(backfill.reasons).length>0&&<details><summary>历史回填诊断</summary>{reasonText(backfill.reasons)}</details>}
       </div>
     </Panel>
-    <Panel title="请求级性能" className="request-performance">
+    </>}
+    <Panel title="请求计时覆盖" className="request-performance">
       <DataTable rows={requestMetrics.map(key=>({key,label:perfLabel[key],sample:p[key],metric:key}))} columns={[
         ...columns,{key:'reason',label:'缺失证据',cell:r=>r.sample.missing||!r.sample.n?perfEvidence[r.metric]:'—'},
       ]} onPick={row=>setFocus(row.metric)}/>
     </Panel>
-    <TurnTable {...props}/>
+    {showCodex&&<TurnTable {...props}/>}
     <div className="grid">
       <Panel title="模型性能比较"><DataTable rows={data.perfModels.filter(row=>row[focus].n)
         .sort((a,b)=>b[focus].n-a[focus].n).slice(0,8).map(row=>({...row,sample:row[focus],metric:focus}))}
         columns={columns} onPick={row=>go('records',{models:[row.key]})}/></Panel>
-      <Panel title="其他来源轮次记录" actions={openButton('查看日志',()=>go('records'))}>
-        <MiniRecords {...props} filter={{...filter,grain:filter.grain??'turn'}} slow count={10}/>
+      <Panel title={recordsFilter.grain==='turn'?'轮次耗时排行':'请求耗时排行'} actions={openButton('查看日志',()=>go('records',recordsFilter))}>
+        <MiniRecords {...props} filter={recordsFilter} slow count={10}/>
       </Panel>
     </div>
   </>

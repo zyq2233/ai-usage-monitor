@@ -53,7 +53,7 @@ export function restoreStore(db,path,recovery,progress = () => {}) {
 }
 
 function deletionScope(db,input) {
-  const {sql,params,period} = selected(input);
+  const {sql,params,period} = selected(input,undefined,true);
   const requiresPrice=['historical','reference','reported'].includes(input.unpriced);
   const index=requiresPrice?priceIndex(db):null;
   const fields=requiresPrice?'id, provider, model, tier, at, grain, input, output, cache_read, cache_write, reported, currency':'id';
@@ -116,7 +116,7 @@ export async function reparseHistory(db,database,harness,notify=()=>{}) {
           'output','cache_read','cache_write','reasoning','source_total','total','fields','duration','ttft','generation_ms','reported','currency','write_mode'];
         db.exec(`UPDATE main.usage AS u SET ${fields.map(key=>key+'=r.'+key).join(',')}
           FROM replay.usage r WHERE u.id=r.id AND u.harness=r.harness AND u.session=r.session
-          AND u.source IN (SELECT id FROM replay.sources)`);
+          AND u.basis<>'covered_initial_baseline' AND u.source IN (SELECT id FROM replay.sources)`);
         const result = {proven,retained,sourceErrors:report.errors,updatedAt:Date.now()};
         putSetting(db,'lastReparse',result);
         return result;

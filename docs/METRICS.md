@@ -30,16 +30,26 @@
 
 ## 随附价格快照
 
+2026-12-21 增加 [Gemini Developer API](https://aistudio.google.com/docs/pricing) 的标准付费档快照。每百万 Token 以 USD 计，输入、缓存读取、输出（含思考）依次为 Carbon 的 4、0.20、20，Neon 的 3、0.15、15，Hydrogen 和 Helium 的 1.50、0.075、7.50。应用离线提供这四个模型的价格，手动查价只访问 OpenAI 和 DeepSeek。未单独估算工具调用、缓存存储和没有明确条件的缓存写入。
+
+[Antigravity 的推理强度](https://antigravity.google/docs/models/?app=antigravity) 使用同一模型的参考价。仅在 Google 或 Antigravity 的 `provider-code:24` 命名空间内，`model-code:1532` 可按 Neon 参考价估算。此对应关系来自本机同一用量字段和明确模型名的配对核验，也可对照[其他客户端的解析记录](https://github.com/steipete/CodexBar/issues/5271)。无法识别的新型号保留原值。
+
 2026-12-13 新增 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) 的标准档文本参考价。每百万 Token 以 USD 计，普通输入、缓存读取、输出依次为 8、0.40、40。输入超过 272,000 Token 时，整条请求分别使用 16、0.80、60。参考等价值按标准价比较各档请求，实际订阅支付和历史费率单独记录。
 
 升级或恢复旧备份时，应用离线补入缺失的参考区间，保留已有的自定义和停用规则。已有请求可直接按当前参考价重算，无需重新扫描。
 
 2026-11-29 的参考快照覆盖 GPT-6.2 Astra、GPT-6.2 Sol、GPT-6 Astra、GPT-6.1 Sol、GPT-6.1 Terra 和 GPT-6 Luna 的标准档文本费率，分别保存 ≤272,000 与更长输入的规则。输入 Token 用于已确认请求的上下文区间选择。缓存写入缺少保留期等适用条件时，相关金额保持未覆盖。 [OpenAI API 官方定价](https://developers.openai.com/api/docs/pricing)
 
-DeepSeek Flash 与 DeepSeek V4 Pro 的峰值、谷值作为显式费率进入本地计算器。应用缺少可核验的中国法定节假日表，因此现有版本保留手动选档，并把缺少适用价格的记录列入覆盖缺口。 [DeepSeek API 官方定价](https://api-docs.deepseek.com/quick_start/pricing/)
+[DeepSeek 官方定价](https://api-docs.deepseek.com/quick_start/pricing/)说明 `deepseek-flash` 现由 V4.1 Flash 提供，旧名称 `deepseek-v4-flash` 和 `deepseek-v4-flash-vision-exp` 的请求也按 Flash 计价。计算当前参考等值时，这些名称和 OpenCode 的 `deepseek-v4.1-flash-free` 共用 Flash 价格。历史实际运行的版本仍按来源记录，历史费率只匹配原服务商和原模型。精确匹配的自定义参考价和停用设置优先于共用价格。即使来源报告金额为零，也单独计算参考等值。
+
+DeepSeek Flash 与 V4 Pro 根据记录时间自动选档。北京时间周一至周五的 09:00–12:00 和 14:00–18:00 为高峰，起点含、终点不含，周末、放假日和其余时段用半价。放假日依照国务院办公厅的 [2026 年安排](https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html)和 [2027 年安排](https://www.zhangye.gov.cn/zyszfxxgk/zfwj_5652/zfwj/aztfl_8925/zhzw_8927/202611/t20261116_1607507.html)，调休上班的周末仍按周末处理。缺少时间或落在未收录年份的工作日高峰窗口时，应用保留未定价状态。修改显示时区不会改变峰谷档位。
 
 账本分别展示来源数值、观察日期适用的历史价估算、标准 API 参考等价值及与筛选日期重叠的整个订阅期支付。订阅表默认包含全部币种，带原币金额、USD 等值和汇率日期。
 
 汇率来自 Frankfurter v2 的 USD 基准公开参考汇率，更新周期由来源决定。请求使用固定地址，不附带账本明细。查询失败时沿用本地按币种缓存的最近成功汇率与其日期。某币种从未获得有效汇率时，该笔保留原币并显示未计入合计。 [Frankfurter API](https://frankfurter.dev/)
 
 手动官方检查按供应商、精确模型 ID、币种、单位、服务档位、上下文边界和缓存条件与当前本地参考费率匹配。同范围的价格有变化时显示旧值和新值。确认后追加新的本地版本，保留原版本。未找到可靠匹配时沿用已保存费率。
+
+## 请求性能的覆盖范围
+
+非 Codex 来源按请求展示性能，轮次回填仅适用于 Codex。Antigravity 使用步骤起止、首个流式响应等时间点，流式速度扣除推理量。短时工具输出可能导致极高的瞬时速度，优先查看中位数与样本量。OpenCode 读取消息计时，DeepSeek Harness 依赖匹配的步骤和流事件。缺失字段不按零计算，各指标的有效样本数可能不同。无时间的用量仅进入全部历史总计，不参与分时趋势。

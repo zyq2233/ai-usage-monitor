@@ -819,3 +819,24 @@ Codex 轮次|Codex turns
 跳转|Go
 删除范围|Records to delete
 · 此范围有|· Records in this selection
+同款模型按统一参考价汇总。点击金额可核对各来源的原始记录。|Shared models use a common reference rate. Select a row to inspect the original records by source.
+助手流式输出|Streamed assistant step
+步骤开始时间|Step start
+步骤完成时间|Step completion
+自定义接入 · custom|Custom endpoint · custom
+Gemini 使用内置文本价格。DeepSeek 同款模型共用参考价，按请求时间自动选择峰谷。|Gemini uses bundled text prices. DeepSeek aliases share a reference price with peak hours determined by request time.
+峰时|Peak
+谷时|Off-peak
+会话汇总超出可归属消息的 Token 数|Session tokens not accounted for by messages
+无时间记录计入总量，不分配到趋势图|Undated usage is included in totals only
+条无时间|undated
+当前用量记录没有可用的计时字段|No timing data for these records
+轮次性能|Turn performance
+当前记录有用量，但缺少可配对的计时事件。扫描仍保留的原始日志可补全计时。|Usage is available without paired timing events. A scan can fill in timings from retained logs.
+当前筛选范围没有计时记录。|No timings match these filters.
+Antigravity 以步骤起止计时。输出速率按首 Token 至结束的非推理输出计算，工具调用集中返回时可能偏高。|Antigravity uses step timing. Speed measures non-reasoning tokens from first token to completion. Tool-call bursts can inflate the rate.
+OpenCode 从助手消息创建计至流式输出完成，排除之后的工具耗时。|OpenCode measures from assistant message creation to stream completion, excluding subsequent tool execution.
+请求计时覆盖|Request timing coverage
+轮次耗时排行|Slowest turns
+请求耗时排行|Slowest requests
+已由请求明细覆盖的累计基线|Baselines already covered by requests

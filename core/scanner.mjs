@@ -7,6 +7,7 @@ import { alias, HARNESS, json, parse } from './model.mjs';
 import { anchor, compressed, fileExists, fileKey, fileStamp, lines } from './files.mjs';
 import { codexLine, fingerprint } from './codex.mjs';
 import { dshLine } from './dsh.mjs';
+import { reconcileCodexBaselines } from './codex-baseline.mjs';
 import { antigravityReader } from './antigravity.mjs';
 import { openCodeLegacy, openCodeReader } from './opencode.mjs';
 import { openSourceDb } from './probe.mjs';
@@ -64,7 +65,8 @@ function writer(db,source,key,counts,reasons) {
 
 async function scanJsonl(db,source,path,key,counts,control) {
   const stamp = fileStamp(path);
-  const cursor = control.recheck ? null : readCursor(db,source.id,key);
+  const saved = control.recheck ? null : readCursor(db,source.id,key);
+  const cursor = source.harness==='dsh' && !saved?.state.stepTiming ? null : saved;
   const packed = compressed(path);
   const signature = json([stamp.identity,stamp.changed,stamp.size]);
   if (cursor?.signature === signature && cursor.finished) {
@@ -73,7 +75,7 @@ async function scanJsonl(db,source,path,key,counts,control) {
     return cursor.state.recognized;
   }
   let offset = 0;
-  let state = {};
+  let state = source.harness==='dsh' ? {stepTiming:true} : {};
   if (cursor?.signature === signature || (!packed && cursor?.state.anchor != null && stamp.size >= cursor.offset &&
       JSON.parse(cursor.signature)[0] === stamp.identity && anchor(path,cursor.offset) === cursor.state.anchor)) {
     offset = cursor.offset;
@@ -117,7 +119,8 @@ async function scanJsonl(db,source,path,key,counts,control) {
 async function scanSourceDb(db,source,path,key,counts,control) {
   const main = fileStamp(path);
   const wal = fileExists(path+'-wal') ? fileStamp(path+'-wal') : null;
-  const signature = json([main,wal]);
+  // Replay existing DBs once when the timing parser changes.
+  const signature = json([main,wal,2]);
   const saved = control.recheck ? null : readCursor(db,source.id,key);
   if (saved?.signature === signature && saved.finished) { counts.unchanged++; return saved.state.schema; }
   const input = openSourceDb(path);
@@ -232,11 +235,17 @@ export async function scan(db,{ auto = true, only = null, cancelled = () => fals
         issues.add(code);
         counts.errors++;
       }
+      if (harness==='codex' && !cancelled()) {
+        const result=reconcileCodexBaselines(db,entry.id);
+        counts.updated+=result.updated;
+        if (result.matched) reasons.covered_initial_baseline=result.matched;
+      }
       control.notify();
       const coverage = db.prepare(`SELECT count(*) AS records,min(at) AS first,max(at) AS last,
         count(at) AS timestamps,count(CASE WHEN grain='turn' THEN duration END) AS turnDurations,
         count(CASE WHEN grain='request' AND basis<>'message_usage' THEN duration END) AS requestDurations,
-        count(ttft) AS requestTTFT,count(generation_ms) AS generationDurations FROM usage WHERE source=?`).get(entry.id);
+        count(ttft) AS requestTTFT,count(generation_ms) AS generationDurations FROM usage
+        WHERE source=? AND basis<>'covered_initial_baseline'`).get(entry.id);
       if (harness==='codex') {
         coverage.turnDurations=db.prepare('SELECT count(duration) AS n FROM codex_turns WHERE source=?').get(entry.id).n;
       }

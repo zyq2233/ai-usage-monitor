@@ -88,6 +88,8 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
   const amounts=(values:Money[])=>values.find(m=>m.kind===kind&&m.currency===currency)?.amount??null
   const entries=(data.moneyGroups[group]??[]).flatMap(row=>amounts(row.values)!=null?[{...row,amount:amounts(row.values)}]:[])
     .sort((a,b)=>Number(b.amount)-Number(a.amount))
+  const openGroup=(entry:typeof entries[number])=>go('records',group==='model'
+    ? {models:kind==='reference'&&entry.models?entry.models:[entry.key]} : {[group]:entry.key})
   const covered=found.find(row=>row.kind===kind&&row.currency===currency)?.records??0
   const known=(key:string)=>found.find(row=>row.kind===key&&row.currency===currency)?.records??0
   const buckets=data.costBuckets.filter(row=>row.kind.startsWith(kind+'/')&&row.currency===currency)
@@ -128,7 +130,7 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
       </Panel>
       <Panel title="费用结构"><Donut entries={buckets.length?buckets.map(r=>({name:r.kind.endsWith('/input')?'非缓存输入':zh(r.kind.split('/')[1]),value:r.amount})):
         entries.map(e=>({name:e.label,value:e.amount}))} height={205}
-        onPick={buckets.length?undefined:i=>go('records',{[group==='model'?'models':group]:group==='model'?[entries[i].key]:entries[i].key})}/></Panel>
+        onPick={buckets.length?undefined:i=>openGroup(entries[i])}/></Panel>
     </div>
     <Panel title="订阅支付记录" className="payments-panel" actions={<>
       <select aria-label="订阅支付币种筛选" value={paymentCurrency} onChange={e=>setPaymentCurrency(e.target.value)}>
@@ -171,9 +173,10 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
     </Panel>
     <Panel title="费用明细" actions={<select aria-label="费用分组" value={group} onChange={e=>setGroup(e.target.value as typeof group)}>
       <option value="model">按模型</option><option value="harness">按 Harness</option><option value="project">按项目</option></select>}>
+      {kind==='reference'&&group==='model'&&<div className="panel-body muted">同款模型按统一参考价汇总。点击金额可核对各来源的原始记录。</div>}
       <DataTable rows={entries} columns={[{key:'label',label:'分组',cell:r=>r.label},
         {key:'amount',label:currency,numeric:true,cell:r=>r.amount??'—'}]}
-        onPick={r=>go('records',{[group==='model'?'models':group]:group==='model'?[r.key]:r.key})} rowKey={r=>r.key}/>
+        onPick={openGroup} rowKey={r=>r.key}/>
     </Panel>
     <Panel title="估值覆盖" actions={<button onClick={()=>void action('revalue',{filter})}>按本地费率重算</button>}>
       <div className="panel-body inline-form">

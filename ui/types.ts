@@ -31,7 +31,7 @@ export type Dashboard = {
   previous?:{period:Period;summary:Metric;trends:Trend[]}
   coverage: {historical:number;reference:number;reported:number}
   money: Money[]; payments:Payment[]; costBuckets:Money[]; moneyTrend:{at:number;values:Money[]}[]
-  moneyGroups:Record<string,{key:string;label:string;values:Money[]}[]>
+  moneyGroups:Record<string,{key:string;label:string;models?:string[];values:Money[]}[]>
   performance:Performance; perfTrend:(Performance & {at:number})[]; perfModels:(Performance & {key:string;label:string})[]
   codexTurns:{id:string;at:number|null;session:string;model:string|null;status:string;duration:number|null;turn_ttft:number|null;
     output_tps:number|null;tps_reason:string|null}[]
@@ -76,7 +76,7 @@ export type Source = {id:string;root:string;harness:string;enabled:number;status
 export type Config = {
   preferences:Preferences; version:string;test:boolean;harnesses:Record<string,string>;storage:string;sources:Source[]
   stats:{first:number|null;last:number|null;records:number;bytes:number;scan?:{finished:number|null;state:string;detail:Progress}}
-  catalogs:{models:{key:string;label:string}[];projects:{id:string;alias:string}[]}
+  catalogs:{models:{key:string;label:string;referenceKey:string}[];projects:{id:string;alias:string}[]}
   lastReparse?:{proven:number;retained:number;sourceErrors:number;updatedAt:number}
   lastTimingBackfill?:TimingBackfill
 }

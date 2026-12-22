@@ -20,7 +20,7 @@ import { createService } from '../core/service.mjs';
 import { catalogSettings, savePreferences } from '../core/settings.mjs';
 import { exchangeRateURL, fetchExchangeRates, saveExchangeRates } from '../core/exchange-rates.mjs';
 import { deleteHistory, previewDeletion, rename, reparseHistory, restoreStore } from '../core/maintenance.mjs';
-import { append, write, jsonl, dshHeader, dshRoute, dshRequest, codexHeader, codexModel, codexMetrics,
+import { append, write, jsonl, message, dshHeader, dshRoute, dshRequest, codexHeader, codexModel, codexMetrics,
   response, snapshot, LINE_TIME, EPOCH, openCodeFixture,openCodeMessage,antigravityFixture,antiUsage,rawZstd,sourcePaths } from './fixtures.mjs';
 
 const base=resolve('.local/tests');
@@ -35,6 +35,54 @@ const all={preset:'all',zone:'UTC'};
 const only=(db,harness,fields='count(*) AS n')=>bigStatement(db,`SELECT ${fields} FROM usage WHERE harness=?`).get(harness);
 const codexLog=(root,name='primary')=>join(root,'sessions','2026','08','15',`rollout-${name}.jsonl`);
 const scanLocal=(db,options)=>scan(db,{auto:false,...options});
+
+test('Codex · exclude only matching earlier prefixes, retaining physical history',async t=>{
+  const {db,root}=setup(t);
+  const src={id:upsertSource(db,'codex',root),harness:'codex'};
+  const data={session:'resume',provider:'deepseek',schema:'test',tokens:{input:100,output:20,sourceTotal:120,reasoning:4,cacheRead:40}};
+  const first=createWriter(db,src,'earlier');
+  const later=createWriter(db,src,'later');
+  for(const session of ['resume','partial','different']){
+    first.row({...data,session,at:EPOCH,loc:1,key:session,grain:'request',basis:'response_usage_record'});
+    later.row({...data,session,provider:session==='different'?'custom':data.provider,
+      tokens:session==='partial'?{...data.tokens,cacheRead:39}:data.tokens,
+      start:EPOCH+1000,key:'baseline:'+session,grain:'session_total',basis:'initial_baseline_unallocated'});
+  }
+  assert.equal((await scanLocal(db)).updated,1);
+  assert.equal((await scanLocal(db)).updated,0);
+  assert.equal(only(db,'codex').n,6n);
+  assert.equal(dashboard(db,all).summary.total,600n);
+  assert.equal(records(db,all).total,5);
+  assert.equal(previewDeletion(db,all).count,6);
+});
+
+test('Antigravity · mirrored steps restore dated usage, TTFT and visible output speed without duplicating tokens',async t=>{
+  const {paths,db}=setup(t);
+  const file=join(paths.antigravity,'conversations','desktop.db');
+  const raw=antigravityFixture(file);
+  t.after(()=>raw.close());
+  const ts=offset=>message([[1,Math.floor(EPOCH/1000)+offset]]);
+  const counters=message([[1,1532],[2,50],[3,60],[5,20],[6,24],[9,20],[10,40],[11,'same-response']]);
+  const name='gemini-4-neon';
+  raw.prepare('INSERT INTO gen_metadata VALUES (?,?)').run(0,message([[1,message([[3,1532],[4,counters],[19,name]])]]));
+  configureSource(db,'antigravity',paths.antigravity);
+  await scanLocal(db);
+  const filter={...all,harness:'antigravity',view:'performance'};
+  assert.equal(dashboard(db,filter).summary.unallocated,1);
+  raw.prepare('INSERT INTO steps VALUES (?,?)').run(7,message([[1,ts(0)],[6,ts(1)],[8,ts(3)],[9,counters]]));
+  assert.equal((await scanLocal(db)).updated,1);
+  assert.equal((await scanLocal(db)).updated,0);
+  const date=new Date(EPOCH+3000).toISOString().slice(0,10);
+  const query={...filter,preset:'custom',from:date,to:date};
+  const {summary,performance:p,perfModels}=dashboard(db,query);
+  assert.deepEqual([summary.records,summary.total,summary.unallocated],[1,130n,0]);
+  assert.deepEqual([p.request.mean,p.ttft.mean,p.throughput.mean],[3000,1000,20]);
+  assert.equal(perfModels[0].label,name+' · Google');
+  assert.equal(records(db,query).rows[0].provider,'provider-code:24');
+  const mixed=dashboard(db,{...query,harness:undefined,view:'overview'});
+  assert.equal(mixed.groups.harness.find(row=>row.key==='antigravity').total,130n);
+  assert.equal(mixed.trends[0].total,130n);
+});
 
 test('A01 A02 A03 A05 · Codex advances, inclusive subsets, archive and restart',async t=>{
   const {root,db,paths}=setup(t);
@@ -546,6 +594,7 @@ test('2.0.1 · official prices use fixed unauthenticated requests and append onl
 test('GPT-6.3 Astra · older ledgers and restored backups get the two missing reference ranges exactly once',async t=>{
   const {db,root}=setup(t);
   putSetting(db,'officialPricing20261129',true);
+  putSetting(db,'officialPricing20261221',true);
   const model='gpt-6.3-astra';
   saveRates(db,[rate({provider:'openai',model,kind:'historical'})]);
   const original=rates(db);
@@ -579,6 +628,7 @@ test('GPT-6.3 Astra · older ledgers and restored backups get the two missing re
 test('GPT-6.3 Astra · bundled rates respect custom and disabled rules on upgrade',t=>{
   const {db}=setup(t);
   putSetting(db,'officialPricing20261129',true);
+  putSetting(db,'officialPricing20261221',true);
   const custom=rate({provider:'openai',model:'gpt-6.3-astra',kind:'reference',tier:'standard',contextMax:'272001',
     input:'9',writeMode:'unrecorded',cacheWrite:null});
   saveRates(db,[custom,{...custom,contextMax:null,contextMin:'272001',disabled:true}]);
@@ -603,6 +653,8 @@ test('GPT-6.3 Astra · read explicit long-context prices and reject conflicting 
   };
   const match=await fetchModel(sample);
   assert.equal(match.state,'matched');
+  const separate=sample.replace('- The cache write','### Audio\n| Input | $99 | 1M tokens |\n### Pricing notes\n- The cache write');
+  assert.deepEqual((await fetchModel(separate)).rates,match.rates);
   const long=match.rates.filter(r=>r.contextMin==='272001');
   assert.deepEqual(long.map(r=>r.cacheWrite),[null,'21','42']);
   const preview=previewOfficialPrices(db,[match],Date.parse('2026-12-14T00:00:00Z'));

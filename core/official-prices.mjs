@@ -37,12 +37,29 @@ function textRates(model,short,long) {
 export const bundledOpenAIRates = openAICatalog.flatMap(([model,verified,short,long])=>
   textRates(model,short,long).map(rule=>({...rule,verified})));
 
+// Standard paid Gemini Developer API token prices. Keep this a local
+// snapshot: the online checker only contacts OpenAI and DeepSeek.
+export const bundledGeminiRates = [
+  ['gemini-4-carbon','4','0.2','20'],
+  ['gemini-4-neon','3','0.15','15'],
+  ['gemini-4-hydrogen','1.5','0.075','7.5'],
+  ['gemini-helium','1.5','0.075','7.5'],
+].map(([model,input,cacheRead,output])=>({
+  ...identity('google',model,'standard'),input,cacheRead,output,
+  verified:'2026-12-21',source:'https://aistudio.google.com/docs/pricing#'+model,
+}));
+
 function parseOpenAI(doc, model) {
   const title=doc.match(/^# (.+)$/m)?.[1].trim().toLowerCase().replace(/\s+/g,'-');
   const section=doc.split(/^## Pricing\s*$/m)[1]?.split(/^## /m)[0];
-  const body=section?.split(/^### Text tokens\s*$/m)[1]?.split(/^### /m)[0];
-  if (title!==model || !body) return [];
-  const rows=[...body.matchAll(/^\| (Input|Cached input|Cache writes|Output) \| (\$[0-9.]+) \| 1M tokens \|\s*$/gm)];
+  const table=section?.split(/^### Text tokens\s*$/m)[1]?.split(/^### /m)[0];
+  if (title!==model || !table) return [];
+  // Older pages keep thresholds with the table. Newer pages give them
+  // their own heading. Never read price rows from other modalities.
+  const notes=section.split(/^### Pricing notes\s*$/m);
+  if (notes.length>2) return [];
+  const body=table+'\n'+(notes[1]?.split(/^### /m)[0]??'');
+  const rows=[...table.matchAll(/^\| (Input|Cached input|Cache writes|Output) \| (\$[0-9.]+) \| 1M tokens \|\s*$/gm)];
   const amounts=new Map(rows.map(([,label,amount])=>[label,parsePrice(amount)]));
   const input=amounts.get('Input'), output=amounts.get('Output'), cacheRead=amounts.get('Cached input');
   if (!input || !output || !cacheRead || rows.length!==amounts.size) return [];

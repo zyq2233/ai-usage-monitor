@@ -52,6 +52,7 @@ function OverviewTrend({data,filter,info,go}:PageProps) {
       onPick={index=>go('records',{bucketAt:rows[index].at})}/>
     <div className="lead-foot"><span>{exact(data.summary.records)} 条用量记录</span>
       <span>{exact(data.sessionCount)} 个会话</span>
+      {data.summary.unallocated>0&&<span title="无时间记录计入总量，不分配到趋势图">{exact(data.summary.unallocated)} 条无时间</span>}
       <span className="spacer"/>{openButton('用量分析',()=>go('usage'))}
     </div>
   </Panel>
@@ -103,11 +104,19 @@ function Rankings({data,go}:PageProps) {
 
 function PerformanceSummary({data,go,filter}:PageProps) {
   const perf=data.performance
-  const [level,setLevel]=useState<'turn'|'request'>('turn')
-  const keys=level==='request'?requestMetrics:codexMetrics
+  const options=([
+    {id:'codex',label:'Codex 轮次',metrics:codexMetrics},
+    {id:'request',label:'请求级',metrics:requestMetrics},
+    {id:'turn',label:'轮次耗时',metrics:['turn'] as const},
+  ] as const).filter(option=>option.metrics.some(key=>perf[key].n)&&(option.id!=='turn'||perf.turn.n>perf.codexDuration.n))
+  const [choice,setLevel]=useState('')
+  const current=options.find(item=>item.id===choice)??options[0]
+  if(!current)return <Panel title="性能摘要" actions={openButton('查看性能',()=>go('performance',{preset:filter.preset}))}>
+    <div className="table-blank">当前用量记录没有可用的计时字段</div></Panel>
+  const {id:level,metrics:keys}=current
   return <Panel title="性能摘要" className="perf-summary" actions={openButton('查看性能',()=>go('performance',{preset:filter.preset}))}>
-    <div className="sub-tabs">{(['turn','request'] as const).map(key=><button key={key} className={level===key?'active':''}
-      onClick={()=>setLevel(key)}>{key==='turn'?'Codex 轮次':'请求级'}</button>)}</div>
+    <div className="sub-tabs">{options.map(({id,label})=><button key={id} className={level===id?'active':''}
+      onClick={()=>setLevel(id)}>{label}</button>)}</div>
     <DataTable rows={keys.map((key,i)=>({key,sample:perf[key],label:['耗时','首 Token','输出 TPS'][i]}))}
       columns={[
         {key:'label',label:'指标',cell:r=>r.label},
@@ -115,7 +124,7 @@ function PerformanceSummary({data,go,filter}:PageProps) {
         {key:'p50',label:'P50',numeric:true,cell:r=>perfValue(r.key,r.sample.p50)},
         {key:'n',label:'样本',numeric:true,cell:r=>exact(r.sample.n)},
       ]} rowKey={r=>r.key}/>
-    <div className="panel-body muted">{level==='turn'?'轮次耗时含工具执行，输出速度只计有效生成时间。':'请求计时只使用同一请求的时间记录。'}</div>
+    <div className="panel-body muted">{level!=='request'?'轮次耗时含工具执行，输出速度只计有效生成时间。':'请求计时只使用同一请求的时间记录。'}</div>
   </Panel>
 }
 

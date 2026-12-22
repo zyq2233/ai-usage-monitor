@@ -18,6 +18,13 @@ function makeRecord(value, owner, schema, loc) {
   if (!Object.values(tokens).some(value => value != null && value > 0n) && !(Number(value.cost) > 0)) return null;
   const start = epochTime(value.time?.created);
   const finish = epochTime(value.time?.completed);
+  // In v2 a streamed assistant step ends before any tools settle. completed
+  // can be minutes later and must not inflate the generation window.
+  const streamed = schema==='opencode-sqlite-v2' ? epochTime(value.time?.streamed) : null;
+  const first = epochTime(value.time?.firstToken);
+  const request = duration(start,streamed)!=null && (finish==null || streamed<=finish);
+  const validFirst = request && first!=null && start<=first && first<=streamed;
+  const compaction = value.type === 'compaction';
   const failed = value.failed === true || Boolean(value.error) || value.status === 'failed';
   const interrupted = value.status === 'aborted' || value.status === 'interrupted' || value.error?.name === 'MessageAbortedError';
   return {
@@ -26,10 +33,12 @@ function makeRecord(value, owner, schema, loc) {
     provider:value.model?.providerID ?? value.providerID,
     model:value.model?.id ?? value.model?.modelID ?? value.modelID,
     tier:value.serviceTier, effort:value.reasoningEffort,
-    at:start, start, loc, grain:value.type === 'compaction' ? 'request' : 'turn',
-    duration:value.type === 'compaction' ? null : duration(start,finish),
+    at:start, start, loc, grain:request || compaction ? 'request' : 'turn',
+    duration:request ? duration(start,streamed) : compaction ? null : duration(start,finish),
+    ttft:validFirst ? first-start : null,
+    generationMs:validFirst && streamed>first ? streamed-first : null,
     status:interrupted ? 'interrupted' : failed ? 'failed' : finish != null || value.status === 'completed' ? 'success' : 'unknown',
-    schema, basis:'message_usage', tokens, writeMode:'exclusive',
+    schema, basis:request?'streamed_message':'message_usage', tokens, writeMode:'exclusive',
     reportedAmount:value.cost, currency:value.cost == null ? null : 'USD',
     fieldStates:{input:'derived',output:'derived'},
   };
@@ -73,6 +82,23 @@ function inspectSessions(db, modern, hasSeq) {
   return entries;
 }
 
+// Session lifetime counters can include auxiliary calls whose message, model
+// and date were never persisted. Show the gap without creating fake requests.
+function sessionGap(db) {
+  const fields = columns(db,'session_v2');
+  const counters = ['input','output','reasoning','cache_read','cache_write'];
+  if (!fields.has('id') || !counters.every(key=>fields.has('tokens_'+key))) return 0;
+  const total=counters.map(key=>'s.tokens_'+key).join('+');
+  const parts=counters.map(key=>"coalesce(json_extract(data,'$.tokens."+key.replace('_','.')+"'),0)").join('+');
+  const root=fields.has('fork_session_id')?'WHERE s.fork_session_id IS NULL':'';
+  return db.prepare(`WITH messages AS (
+      SELECT session_id,sum(${parts}) AS recorded FROM session_message
+      WHERE type IN ('assistant','compaction') AND json_valid(data) AND json_type(data,'$.tokens')='object'
+      GROUP BY session_id
+    ) SELECT coalesce(sum(max(0,(${total})-m.recorded)),0) AS gap
+    FROM session_v2 s JOIN messages m ON m.session_id=s.id ${root}`).get().gap;
+}
+
 export function openCodeReader(db) {
   const modern = columns(db,'session_message');
   const legacy = columns(db,'message');
@@ -91,7 +117,8 @@ export function openCodeReader(db) {
       THEN 1 ELSE 0 END ELSE 0 END) AS other FROM ${table}`);
   const select = db.prepare(`SELECT rowid AS locator,id,session_id,${seq} AS seq,${type} AS kind,
     ${time} AS created, json_extract(data,'$.time.created') AS start,
-    json_extract(data,'$.time.completed') AS finish, json_extract(data,'$.status') AS status,
+    json_extract(data,'$.time.completed') AS finish, json_extract(data,'$.time.firstToken') AS first_token,
+    json_extract(data,'$.time.streamed') AS streamed, json_extract(data,'$.status') AS status,
     json_extract(data,'$.model.id') AS model_id, json_extract(data,'$.model.modelID') AS model_nested,
     json_extract(data,'$.modelID') AS model, json_extract(data,'$.model.providerID') AS provider_nested,
     json_extract(data,'$.providerID') AS provider, json_extract(data,'$.error.name') AS error_name,
@@ -110,6 +137,7 @@ export function openCodeReader(db) {
       write.skip?.('invalid_message_json',invalid);
       write.skip?.('missing_message_usage',missing);
       write.skip?.('non_assistant_message',other);
+      if (modern.size) write.skip?.('session_usage_gap_tokens',sessionGap(db));
     },
     page(after,size,write) {
       const page = select.all(after,size);
@@ -131,7 +159,7 @@ export function openCodeReader(db) {
           modelID:row.model_id ?? row.model_nested ?? row.model, providerID:row.provider_nested ?? row.provider,
           serviceTier:row.tier, reasoningEffort:row.effort,
           error:row.has_error === 'object' ? {name:row.error_name} : null,
-          time:{created:row.start ?? row.created,completed:row.finish}, cost,
+          time:{created:row.start ?? row.created,completed:row.finish,firstToken:row.first_token,streamed:row.streamed}, cost,
         },owner,this.schema,row.locator);
         if (record) write.row(record); else write.skip?.('empty_or_invalid_message_usage');
       }

@@ -1,6 +1,6 @@
 import { closeSync, openSync, unlinkSync, writeSync } from 'node:fs';
 import { addDecimal, decimal, decimalText, HARNESS, json } from './model.mjs';
-import { usdEstimates, usdAmounts, priceIndex } from './pricing.mjs';
+import { usdEstimates, usdAmounts, priceIndex, referenceIdentity, eligiblePriceModels } from './pricing.mjs';
 import { bucketInterval, bucketer, dateKeyAt, localWeekHours, previousRange, range } from './time.mjs';
 import { bigRows, bigStatement, getSetting } from './storage.mjs';
 import { paymentExchange } from './exchange-rates.mjs';
@@ -11,7 +11,16 @@ const short = value => value?.slice(0,8);
 const normalize = value => typeof value === 'string' ? value : null;
 const toNum = (value) => value == null ? null : Number(value);
 const englishUI=db=>getSetting(db,'preferences',{})?.language==='en-US';
-const modelLabel=(model,provider,en)=>[model??(en?'Unknown model':'未知模型'),provider].filter(Boolean).join(' · ');
+function providerLabel(provider,model,en) {
+  if (provider==='provider-code:24' && referenceIdentity(provider,model).provider==='google') return 'Google';
+  if (provider==='custom') return en?'Custom endpoint':'自定义接入';
+  if (provider==='deepseek-official') return en?'DeepSeek official':'DeepSeek 官方';
+  return ({google:'Google',opencode:'OpenCode',openai:'OpenAI',deepseek:'DeepSeek'})[provider] ?? provider;
+}
+function modelLabel(model,provider,en) {
+  const name=model==='model-code:1532'?referenceIdentity(provider,model).model:model;
+  return [name??(en?'Unknown model':'未知模型'),providerLabel(provider,model,en)].filter(Boolean).join(' · ');
+}
 const sessionLabel=(id,alias,en)=>alias??(en?'Session ':'会话 ')+short(id);
 function projectLabel(id,alias,en) {
   const defaultName='项目 '+short(id);
@@ -24,14 +33,15 @@ const groupsForView = {
   usage:['harness','model','project','hour'],
   models:['model','provider','family','tier','effort'],
   cache:['model','harness'],
-  performance:[],
+  performance:['harness'],
   sessions:['project','session'],
   records:['status'],
   cost:['harness','model','project'],
 };
 
-export function selected(input = {}, period = range(input)) {
+export function selected(input = {}, period = range(input), forDeletion = false) {
   const clauses = [], params = [];
+  if (!forDeletion) clauses.push("basis<>'covered_initial_baseline'");
   const equals = (clause, value) => { clauses.push(clause); params.push(value); };
   if (period.start != null) {
     equals('at>=?',period.start);
@@ -245,7 +255,9 @@ function performance(target,row) {
     target.requests++;
     if (row.basis !== 'message_usage') addSample(target,'request',row.duration,row.at);
     addSample(target,'ttft',row.ttft,row.at);
-    if (row.generation_ms > 0n && row.output != null) addSample(target,'throughput',Number(row.output)*1000/Number(row.generation_ms),row.at);
+    // A step's first visible token can follow a long reasoning phase.
+    const output=row.output!=null && row.harness==='antigravity' ? row.output-(row.reasoning??0n) : row.output;
+    if (row.generation_ms > 0n && output != null) addSample(target,'throughput',Number(output)*1000/Number(row.generation_ms),row.at);
   }
   if (row.grain === 'turn') {
     target.turns++;
@@ -265,7 +277,7 @@ function finishPerformance(group) {
 }
 
 const codexTimingRows = `(SELECT *, 'codex' AS harness, 'turn' AS grain, 'codex_turn_pair' AS time_basis,
-  at AS start,NULL AS cache_read,NULL AS cache_write FROM codex_turns)`;
+  at AS start,NULL AS cache_read,NULL AS cache_write,'codex_turn_pair' AS basis FROM codex_turns)`;
 
 export function turnPage(db,input) {
   const {sql,params}=selected(input);
@@ -279,6 +291,8 @@ export function turnPage(db,input) {
 }
 
 function familyOf(model,en) {
+  if (model?.startsWith('deepseek-')) return 'DeepSeek';
+  if (model?.startsWith('gemini-')) return 'Gemini';
   const family = /(?:^|[-_.])(astra|sol|terra|luna)(?:$|[-_.])/i.exec(model ?? '')?.[1].toLowerCase();
   return family ? family[0].toUpperCase()+family.slice(1) : en?'Other / ungrouped':'其他／未分组';
 }
@@ -350,7 +364,8 @@ export function dashboard(db,input = {},progress = null) {
   const wantsPerf = ['overview','performance'].includes(detail);
   const drilled = ['historical','reference','reported'].includes(input.unpriced);
   const index = wantsCost || drilled ? priceIndex(db) : null;
-  const eligibleModels = wantsCost ? new Set([...index.keys()].map(key=>JSON.parse(key)[2])) : null;
+  const eligibleModels = wantsCost ? eligiblePriceModels(index) : null;
+  const sharedModels=new Map();
   const summary = metric(), baskets = {}, labels = new Map(), trend = new Map(), money = balanced();
   const costBuckets = balanced();
   const moneyTrend = new Map(), moneyGroups = {}, perf = perfContainer(), perfTrend = new Map();
@@ -418,7 +433,7 @@ export function dashboard(db,input = {},progress = null) {
     else if (row.total == null || row.model == null || row.provider == null || row.at == null) hasUnknown++;
     const slot = detail==='usage' ? aggregate?row.local_hour:hours(at) : null;
     if (slot && row.total!=null) activity.set(slot,(activity.get(slot)??0n)+row.total);
-    const groupKeys = {harness:row.harness, model, provider:row.provider, family:detail==='models'?familyOf(row.model,en):null, project,
+    const groupKeys = {harness:row.harness, model, provider:detail==='models'?providerLabel(row.provider,row.model,en):row.provider, family:detail==='models'?familyOf(row.model,en):null, project,
       session:row.session, status:row.status, hour:slot?.slice(2),
       tier:row.tier,effort:row.effort,grain:row.grain};
     for (const type of activeGroups) {
@@ -453,7 +468,14 @@ export function dashboard(db,input = {},progress = null) {
           }
           if (detail==='overview') continue;
           for (const groupedKey of ['harness','model','project']) {
-            const key = groupKeys[groupedKey];
+            let key = groupKeys[groupedKey];
+            if (groupedKey==='model' && kind==='reference') {
+              const canonical=referenceIdentity(row.provider,row.model);
+              key=json([canonical.provider,canonical.model]);
+              if (!labels.has(key)) labels.set(key,modelLabel(canonical.model,canonical.provider,en));
+              if (!sharedModels.has(key)) sharedModels.set(key,new Set());
+              sharedModels.get(key).add(model);
+            }
             const totals = moneyGroups[groupedKey].get(key) ?? balanced();
             balance(totals,kind,currency,amount);
             moneyGroups[groupedKey].set(key,totals);
@@ -494,7 +516,8 @@ export function dashboard(db,input = {},progress = null) {
     costBuckets:finishBalance(costBuckets),
     moneyTrend:[...moneyTrend].sort(([a],[b])=>a-b).map(([at,values])=>({at,values:finishBalance(values)})),
     moneyGroups:Object.fromEntries(Object.entries(moneyGroups).map(([type,group])=>[type,
-      [...group].map(([key,values])=>({key,label:labels.get(key)??String(key),values:finishBalance(values)}))])),
+      [...group].map(([key,values])=>({key,label:labels.get(key)??String(key),values:finishBalance(values),
+        ...(type==='model' && sharedModels.has(key)?{models:[...sharedModels.get(key)]}:{})}))])),
     performance:finishPerformance(perf),
     perfTrend:[...perfTrend].filter(([key])=>key!=null).sort(([a],[b])=>a-b).map(([at,value])=>({at,...finishPerformance(value)})),
     perfModels:[...performanceModels].sort(([a],[b])=>a.localeCompare(b))
@@ -575,8 +598,11 @@ function timelineTime(row,at,bucket) {
 
 export function catalogs(db) {
   const en=englishUI(db);
-  const models = db.prepare('SELECT DISTINCT provider,model FROM usage ORDER BY provider,model LIMIT 1500').all()
-    .map(row=>({key:json([row.provider,row.model]),label:modelLabel(row.model,row.provider,en)}));
+  const models = db.prepare("SELECT DISTINCT provider,model FROM usage WHERE basis<>'covered_initial_baseline' ORDER BY provider,model LIMIT 1500").all()
+    .map(({provider,model})=>{
+      const target=referenceIdentity(provider,model);
+      return {key:json([provider,model]),label:modelLabel(model,provider,en),referenceKey:json([target.provider,target.model])};
+    });
   const projects = db.prepare('SELECT id,alias FROM projects ORDER BY alias LIMIT 1500').all()
     .map(row=>({...row,alias:projectLabel(row.id,row.alias,en)}));
   return {models,projects};

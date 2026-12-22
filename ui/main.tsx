@@ -28,6 +28,7 @@ const analyticsPages = {
 const defaultFilter = ():Filter => ({preset:'today',granularity:'hour',zone:'UTC',weekStart:1,unit:'minute',bucketSize:15})
 
 const detailsLabels:Record<string,string> = {
+  streamed_message:'助手流式输出',step_start:'步骤开始时间',step_end:'步骤完成时间',
   response_usage_record:'来源响应级用量记录',reported_turn_usage:'来源轮次用量',cumulative_advance:'累计快照差值',
   initial_baseline_unallocated:'未分配的首次累计基线',message_usage:'会话消息用量',cumulative_interval:'累计观测区间',
   settlement_usage:'结算用量',stream_usage_on_settlement:'结算中最后一条流式用量',source_timestamp:'来源时间戳',
@@ -49,7 +50,8 @@ function Drawer({record,zone,filter,close,action,go}:{record:Usage;zone:string;f
       <div><dt>时间依据</dt><dd>{detailsLabels[record.time_basis]??zh(record.time_basis)}</dd></div>
       <div><dt>Harness</dt><dd>{zh(record.harness)}</dd></div>
       <div><dt>完整模型 ID</dt><dd>{record.model??'未知模型'}</dd></div>
-      <div><dt>服务商</dt><dd>{record.provider??'未知'}</dd></div>
+      <div><dt>服务商</dt><dd>{record.provider==='provider-code:24'&&(record.model?.startsWith('gemini-')||record.model==='model-code:1532')
+        ?'Google · provider-code:24':record.provider==='custom'?'自定义接入 · custom':record.provider??'未知'}</dd></div>
       <div><dt>服务档位 / 推理强度</dt><dd>{zh(record.tier)} / {zh(record.effort)}</dd></div>
       <div><dt>TTFT</dt><dd>{seconds(record.ttft)}</dd></div>
       {record.generation_ms!=null&&<div><dt>生成时长</dt><dd>{seconds(record.generation_ms)}</dd></div>}
@@ -238,7 +240,7 @@ function App() {
             <Database size={24}/><div><h2>{info.stats.records?'当前范围没有用量记录。':'还没有用量记录'}</h2>
               <p>{scanning?'正在扫描本机记录，完成后将自动更新。':info.stats.records?'试试其他日期或清除筛选条件。':'检查数据源路径，或手动扫描本机记录。'}</p></div>
             <span className="spacer"/>
-            {!!info.stats.records&&<button onClick={()=>setFilter({...defaultFilter(),zone:filter.zone,weekStart:filter.weekStart,preset:'all',granularity:'day'})}>查看全部历史</button>}
+            {!!info.stats.records&&<button onClick={()=>change({preset:'all',bucketAt:undefined,granularity:'day'})}>查看全部历史</button>}
             {!info.stats.records&&<button onClick={()=>go('settings')}>查看数据源</button>}
           </div>}
           {analysis}

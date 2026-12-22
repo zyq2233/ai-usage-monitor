@@ -41,12 +41,21 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
   const providers=[...new Set(rules.map(row=>row.provider))]
   const hasRule=new Set(rules.filter(row=>!row.disabled&&row.kind===kind).map(row=>JSON.stringify([row.provider,row.model])))
   const tableRows:Rate[]=[...rules.filter(row=>row.kind===kind)]
+  const aliases=new Map<string,string[]>()
   for(const model of info.catalogs.models) {
     if (hasRule.has(model.key)) continue
+    if(kind==='reference'&&hasRule.has(model.referenceKey)){
+      const names=aliases.get(model.referenceKey)??[]
+      names.push(model.label)
+      aliases.set(model.referenceKey,names)
+      continue
+    }
     const [provider,modelId]=JSON.parse(model.key) as [string|null,string|null]
     tableRows.push({...makeRate(kind),provider:provider??'',model:modelId??'',start:''})
   }
-  const filtered=tableRows.filter(row=>(!provider||row.provider===provider)&&(`${row.model} ${row.provider}`.toLowerCase().includes(search.toLowerCase())))
+  const namesFor=(r:Rate)=>aliases.get(JSON.stringify([r.provider,r.model]))?.join(' · ')
+  const filtered=tableRows.filter(row=>(!provider||row.provider===provider)&&
+    [row.model,row.provider,namesFor(row)].join(' ').toLowerCase().includes(search.toLowerCase()))
   const field=(name:keyof Rate,value:string|boolean|null|number)=>setEditing(prior=>({...prior,[name]:value}))
   const updateKind=(value:Rate['kind'])=>{setKind(value);setEditing(makeRate(value))}
   const edit=(row:Rate)=>{
@@ -134,8 +143,10 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
     </Panel>}
     <div className="grid wide-left">
       <Panel title="模型费率列表" className="rate-list" actions={<span className="muted">{filtered.length} 条</span>}>
+        {kind==='reference'&&<div className="panel-body muted">Gemini 使用内置文本价格。DeepSeek 同款模型共用参考价，按请求时间自动选择峰谷。</div>}
         <DataTable rows={filtered} columns={[
-          {key:'model',label:'服务商 / 模型',cell:r=><GroupLabel text={(r.model||'未知模型')+' · '+(r.provider||'未知')}/>},
+          {key:'model',label:'服务商 / 模型',cell:r=><div title={namesFor(r)}><GroupLabel text={(r.model||'未知模型')+' · '+(r.provider||'未知')}/>
+            {r.tier==='peak'?'峰时':r.tier==='off-peak'?'谷时':null}</div>},
           {key:'start',label:'生效日期',cell:r=>r.start?localDay(r.start,info.preferences.zone):'—'},{key:'input',label:'输入',numeric:true,cell:r=>r.input??'—'},
           {key:'cr',label:'缓存读',numeric:true,cell:r=>r.cacheRead??'—'},{key:'cw',label:'缓存写',numeric:true,cell:r=>r.cacheWrite??'—'},
           {key:'output',label:'输出',numeric:true,cell:r=>r.output??'—'},{key:'context',label:'输入上下文',cell:r=>r.id?contextLabel(r):'—'},
@@ -193,6 +204,8 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
 
 const sourceSchemas:Record<string,string>={codex:'JSONL / Zstandard',opencode:'SQLite / JSON',antigravity:'SQLite / Protobuf',dsh:'JSONL / Zstandard'}
 const skips:Record<string,string>={
+  covered_initial_baseline:'已由请求明细覆盖的累计基线',
+  session_usage_gap_tokens:'会话汇总超出可归属消息的 Token 数',
   no_candidates:'未发现候选文件',unchanged:'文件未变化',deferred:'文件末尾待补齐',unrecognized_file:'未识别的文件',
   existing_or_suppressed:'记录已存在或已删除',non_assistant_message:'非助手或压缩消息',missing_message_usage:'助手或压缩消息缺少用量',
   invalid_message_json:'消息 JSON 无效',
@@ -327,7 +340,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
               if(!v.source)return '默认路径未发现可用来源'
               if(!v.source.enabled)return '此来源已禁用'
               if(!d)return '等待扫描'
-              return Object.entries(reasons).map(([key,n])=>`${skips[key]??zh(key)}${key==='no_billable_session'?'':` ×${n}`}`).join(' · ')||'—'
+              return Object.entries(reasons).map(([key,n])=>`${skips[key]??zh(key)}${key==='no_billable_session'?'':key==='session_usage_gap_tokens'?' '+exact(n):` ×${n}`}`).join(' · ')||'—'
             }},
           ]}/>
         </Panel>

@@ -178,6 +178,11 @@ export function createWriter(db, source, file) {
   const findUsage = bigStatement(db,'SELECT total,input,output,status,source,file FROM usage WHERE id=?');
   // OpenCode can commit an unfinished assistant message, then settle it in place.
   const settle = openCodeSettlement(db,source.harness);
+  const enrich = ['antigravity','opencode','dsh'].includes(source.harness) && db.prepare(`UPDATE usage
+    SET at=?,start=coalesce(?,start),time_basis=?,grain=?,basis=coalesce(?,basis),
+        duration=coalesce(?,duration),ttft=coalesce(?,ttft),generation_ms=coalesce(?,generation_ms)
+    WHERE id=? AND (at IS NULL OR duration IS NULL AND ? IS NOT NULL OR ttft IS NULL AND ? IS NOT NULL
+      OR generation_ms IS NULL AND ? IS NOT NULL OR grain='turn' AND ?='request')`);
   const suppressed = db.prepare('SELECT 1 FROM suppressed_usage WHERE id=?');
   const harness = source.harness;
   const sessionAlias = (id) => alias(salt, `session:${harness}`, id);
@@ -213,13 +218,28 @@ export function createWriter(db, source, file) {
       if (settle && prior?.status==='unknown' && prior.source===source.id && prior.file===file &&
           row.status!=='unknown' && row.total!=null) {
         settle.run(row.status,row.duration,row.tokens.input,row.tokens.output,row.tokens.cacheRead,row.tokens.cacheWrite,
-          row.tokens.reasoning,row.tokens.sourceTotal,row.total,json(row.fields),row.reportedAmount,row.currency,id);
+          row.tokens.reasoning,row.tokens.sourceTotal,row.total,json(row.fields),row.reportedAmount,row.currency,
+          row.grain,row.basis,row.ttft??null,row.generationMs??null,id);
         return 'updated';
       }
-      if (prior && ['total','input','output'].some(field => {
+      const conflict = prior && ['total','input','output'].some(field => {
         const current = field === 'total' ? row.total : row.tokens[field];
         return prior[field] != null && current != null && prior[field] !== current;
-      })) issue.run(source.id,file,row.loc ?? -1,'identity_usage_conflict',Date.now());
+      });
+      if (conflict) issue.run(source.id,file,row.loc ?? -1,'identity_usage_conflict',Date.now());
+      // A mirrored step may arrive later or in a copied conversation.
+      // Preserve the original usage, model and source location.
+      if (prior && enrich && !conflict && row.at!=null && row.total!=null && row.total===prior.total &&
+          (harness==='antigravity' ? row.basis==='steps' && identities.length && row.status!=='failed' :
+            prior.source===source.id && prior.file===file && row.duration!=null)) {
+        const timing=[row.duration??null,row.ttft??null,row.generationMs??null];
+        const changed=enrich.run(row.at,row.start??null,row.timeBasis??'source_timestamp',row.grain,
+          harness==='antigravity' ? null : row.basis,...timing,id,...timing,row.grain);
+        if (changed.changes) {
+          for (const identity of identities) saveIdentity.run(identity,id);
+          return 'updated';
+        }
+      }
       const inserted = insert.run(id, harness, source.id, file, session, project, row.at ?? null, row.start ?? null,
         row.timeBasis ?? (row.at == null ? 'unknown' : 'source_timestamp'), row.grain, row.status ?? 'unknown',
         row.provider, row.model, row.tier, row.effort, row.schema, row.version ?? null, row.basis,
@@ -234,7 +254,8 @@ export function createWriter(db, source, file) {
 function openCodeSettlement(db,harness) {
   if (harness!=='opencode') return null;
   return db.prepare(`UPDATE usage SET status=?,duration=?,input=?,output=?,cache_read=?,cache_write=?,reasoning=?,
-    source_total=?,total=?,fields=?,reported=coalesce(?,reported),currency=coalesce(?,currency) WHERE id=?`);
+    source_total=?,total=?,fields=?,reported=coalesce(?,reported),currency=coalesce(?,currency),
+    grain=?,basis=?,ttft=coalesce(?,ttft),generation_ms=coalesce(?,generation_ms) WHERE id=?`);
 }
 
 export function createCodexTurnWriter(db, source) {
@@ -256,7 +277,7 @@ export function createCodexTurnWriter(db, source) {
 }
 
 export function dbStats(db, path) {
-  const span = db.prepare('SELECT min(at) AS first,max(at) AS last,count(*) AS records FROM usage').get();
+  const span = db.prepare("SELECT min(at) AS first,max(at) AS last,count(*) AS records FROM usage WHERE basis<>'covered_initial_baseline'").get();
   const end = db.prepare('SELECT started,finished,state,detail FROM scans ORDER BY id DESC LIMIT 1').get();
   return { ...span, bytes: statSync(path).size, scan: end ? { ...end, detail: JSON.parse(end.detail) } : null };
 }

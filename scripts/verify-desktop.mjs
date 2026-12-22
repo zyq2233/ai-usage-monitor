@@ -183,6 +183,17 @@ try {
       await window.getByText('缺少同一请求的发起时间与首 Token 时间，或来源没有记录请求级 TTFT。').first().waitFor();
       safeCheck('Codex historical TPS reports real values, effective samples and dates, preserves Token metrics and is idempotent');
       safeCheck('TTFT and distributions');
+      const harness=window.getByRole('combobox',{name:'数据源',exact:true});
+      for (const id of ['antigravity','opencode','dsh']) {
+        await harness.selectOption(id);
+        await window.locator('main[aria-busy=false]').waitFor();
+        await window.locator('.perf-head').getByRole('heading',{name:/请求级性能|轮次性能/}).waitFor();
+        assert.equal(await button.count(),0);
+        assert.doesNotMatch(await window.locator('main').innerText(),/Codex 轮次|回填 Codex/);
+      }
+      await harness.selectOption('');
+      await button.waitFor();
+      safeCheck('performance adapts to each non-Codex source and restores the mixed view');
     }
     if (name==='项目与会话') {
       const list=window.locator('section.panel').filter({has:window.getByRole('heading',{name:'会话列表'})});
