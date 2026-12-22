@@ -112,7 +112,7 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
     </>}>
       <div className="panel-body">
         <p>费率变化 {official.changed.length} · 相同 {official.unchanged} · 保留原价（无可靠匹配）{official.unmatched.length}</p>
-        <p className="muted">查询只读取 OpenAI 和 DeepSeek 的公开定价页面。确认后追加本地参考费率版本，保留历史费率。</p>
+        <p className="muted">查询只读取 OpenAI、Google 和 DeepSeek 的公开定价页面。确认后追加本地参考费率版本，保留历史费率。</p>
       </div>
       {!!official.changed.length&&<DataTable rows={official.changed} columns={[
         {key:'model',label:'服务商 / 模型',cell:({after:r})=>r.provider+' · '+r.model},
@@ -143,7 +143,7 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
     </Panel>}
     <div className="grid wide-left">
       <Panel title="模型费率列表" className="rate-list" actions={<span className="muted">{filtered.length} 条</span>}>
-        {kind==='reference'&&<div className="panel-body muted">Gemini 使用内置文本价格。DeepSeek 同款模型共用参考价，按请求时间自动选择峰谷。</div>}
+        <div className="panel-body muted">{kind==='reference'?'Gemini 支持检查标准文本价格。DeepSeek 同款模型共用参考价，按请求时间自动选择峰谷。':'在这里录入当时适用的单价和生效日期。历史估算仅匹配原服务商与模型，不会自动套用当前参考价。'}</div>
         <DataTable rows={filtered} columns={[
           {key:'model',label:'服务商 / 模型',cell:r=><div title={namesFor(r)}><GroupLabel text={(r.model||'未知模型')+' · '+(r.provider||'未知')}/>
             {r.tier==='peak'?'峰时':r.tier==='off-peak'?'谷时':null}</div>},
@@ -343,6 +343,16 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
               return Object.entries(reasons).map(([key,n])=>`${skips[key]??zh(key)}${key==='no_billable_session'?'':key==='session_usage_gap_tokens'?' '+exact(n):` ×${n}`}`).join(' · ')||'—'
             }},
           ]}/>
+        </Panel>
+        <Panel title="历史数据完整性">
+          <DataTable rows={info.catalogs.health} rowKey={r=>r.harness} columns={[
+            {key:'source',label:'来源',cell:r=>info.harnesses[r.harness]},
+            {key:'records',label:'计入统计',numeric:true,cell:r=>exact(r.records)},
+            {key:'undated',label:'缺少日期',numeric:true,cell:r=>exact(r.undated)},
+            {key:'duplicates',label:'已排除的重复累计',numeric:true,cell:r=>exact(r.duplicates)},
+            {key:'reported',label:'日志含金额',numeric:true,cell:r=>exact(r.reported)},
+          ]}/>
+          <div className="panel-body muted">缺少日期的记录只计入全部历史。已确认重复的累计行保留在账本中，不再相加。</div>
         </Panel>
         <Panel title="扫描与刷新" actions={active?
           <button onClick={()=>void action('cancelScan')} disabled={progress.type==='cancel'}><Square size={14}/>取消扫描</button>:

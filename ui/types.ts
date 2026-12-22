@@ -76,7 +76,8 @@ export type Source = {id:string;root:string;harness:string;enabled:number;status
 export type Config = {
   preferences:Preferences; version:string;test:boolean;harnesses:Record<string,string>;storage:string;sources:Source[]
   stats:{first:number|null;last:number|null;records:number;bytes:number;scan?:{finished:number|null;state:string;detail:Progress}}
-  catalogs:{models:{key:string;label:string;referenceKey:string}[];projects:{id:string;alias:string}[]}
+  catalogs:{models:{key:string;label:string;referenceKey:string;harnesses:string[]}[];projects:{id:string;alias:string}[]
+    hasHistorical:boolean;health:{harness:string;records:number;duplicates:number;undated:number;reported:number}[]}
   lastReparse?:{proven:number;retained:number;sourceErrors:number;updatedAt:number}
   lastTimingBackfill?:TimingBackfill
 }

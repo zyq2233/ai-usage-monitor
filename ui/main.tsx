@@ -95,7 +95,15 @@ function App() {
   const [page,setPage]=useState<View>(()=>new URLSearchParams(location.search).get('view')==='settings'?'settings':'overview')
   const [stack,setStack]=useState<{page:View;filter:Filter}[]>([])
   const [info,setInfo]=useState<Config|null>(null)
-  const [filter,setFilter]=useState(defaultFilter)
+  const [globalFilter,setFilter]=useState(defaultFilter)
+  // An implicit performance source must not narrow other reports.
+  const filter=useMemo(()=>{
+    if(page!=='performance'||globalFilter.harness||!info)return globalFilter
+    const {models,health}=info.catalogs
+    const selected=models.filter(m=>globalFilter.models?.includes(m.key))
+    const harness=selected[0]?.harnesses[0]??health.find(h=>h.harness==='codex')?.harness??health[0]?.harness??'codex'
+    return {...globalFilter,harness,models:globalFilter.models?.filter(key=>selected.some(m=>m.key===key&&m.harnesses.includes(harness)))}
+  },[globalFilter,page,info])
   const [query,setQuery]=useState<{page?:View;data?:Dashboard;error?:string;loading?:boolean}>({loading:true})
   const [startupError,setStartupError]=useState('')
   const [operation,setOperation]=useState<Progress|null>(null)
@@ -189,12 +197,12 @@ function App() {
     if(!explicit?.preset && filter.preset==='today' && filter.bucketAt==null)change({preset:'30',granularity:'day'})
   },[filter,change])
   const go=useCallback<Navigate>((next,patch)=>{
-    if (next!==page||patch) setStack(rows=>[...rows.slice(-20),{page,filter}])
+    if (next!==page||patch) setStack(rows=>[...rows.slice(-20),{page,filter:globalFilter}])
     if(next==='performance')openPerformance(patch)
     if(patch)change(patch)
     setPage(next)
     if(next!==page||patch){clearRecord();document.querySelector('main')?.scrollTo(0,0)}
-  },[page,filter,openPerformance,change,clearRecord])
+  },[page,globalFilter,openPerformance,change,clearRecord])
   const back=()=>{
     if(!stack.length)return
     const previous=stack.at(-1)!

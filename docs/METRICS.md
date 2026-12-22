@@ -30,7 +30,7 @@
 
 ## 随附价格快照
 
-2026-12-21 增加 [Gemini Developer API](https://aistudio.google.com/docs/pricing) 的标准付费档快照。每百万 Token 以 USD 计，输入、缓存读取、输出（含思考）依次为 Carbon 的 4、0.20、20，Neon 的 3、0.15、15，Hydrogen 和 Helium 的 1.50、0.075、7.50。应用离线提供这四个模型的价格，手动查价只访问 OpenAI 和 DeepSeek。未单独估算工具调用、缓存存储和没有明确条件的缓存写入。
+2026-12-21 增加 [Gemini Developer API](https://aistudio.google.com/docs/pricing) 的标准付费档快照。每百万 Token 以 USD 计，输入、缓存读取、输出（含思考）依次为 Carbon 的 4、0.20、20，Neon 的 3、0.15、15，Hydrogen 和 Helium 的 1.50、0.075、7.50。应用离线提供这四个模型的价格，手动查价只访问 OpenAI、Google 和 DeepSeek。未单独估算工具调用、缓存存储和没有明确条件的缓存写入。
 
 [Antigravity 的推理强度](https://antigravity.google/docs/models/?app=antigravity) 使用同一模型的参考价。仅在 Google 或 Antigravity 的 `provider-code:24` 命名空间内，`model-code:1532` 可按 Neon 参考价估算。此对应关系来自本机同一用量字段和明确模型名的配对核验，也可对照[其他客户端的解析记录](https://github.com/steipete/CodexBar/issues/5271)。无法识别的新型号保留原值。
 
@@ -53,3 +53,7 @@ DeepSeek Flash 与 V4 Pro 根据记录时间自动选档。北京时间周一至
 ## 请求性能的覆盖范围
 
 非 Codex 来源按请求展示性能，轮次回填仅适用于 Codex。Antigravity 使用步骤起止、首个流式响应等时间点，流式速度扣除推理量。短时工具输出可能导致极高的瞬时速度，优先查看中位数与样本量。OpenCode 读取消息计时，DeepSeek Harness 依赖匹配的步骤和流事件。缺失字段不按零计算，各指标的有效样本数可能不同。无时间的用量仅进入全部历史总计，不参与分时趋势。
+
+## 2.3.1 筛选与核对
+
+性能页一次分析一个数据源。初次进入时沿用已选来源，若仅选择了模型则优先匹配其来源，否则优先使用 Codex。模型列表依数据源联动。历史费率由用户配置并按请求发生时间匹配，来源报告费用仅汇总原始记录中的金额（含零）。订阅按本地名称、币种和日期单独筛选，跨来源套餐不自动归属。设置中的历史数据完整性统计覆盖本地整个账本。

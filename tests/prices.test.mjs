@@ -3,6 +3,20 @@ import assert from 'node:assert/strict';
 import { openStore, createWriter } from '../core/storage.mjs';
 import { estimates, priceIndex, rates, referenceIdentity, saveRates, seedRates } from '../core/pricing.mjs';
 import { dashboard, records } from '../core/query.mjs';
+import { checkOfficialPrices } from '../core/official-prices.mjs';
+
+test('Gemini reads only paid Standard token rows and rejects changed units',async()=>{
+  const row=(name,value)=>`<tr><td>${name}</td><td>Free</td><td>${value}</td></tr>`;
+  const section='## Gemini Neon {#gemini-4-neon}\nStandard\n<table>'+
+    row('Feature','Paid Tier, per 1M tokens in USD')+row('Input price','$3.20')+
+    row('Output price (including thinking tokens)','$16')+row('Context caching price','$0.16')+'</table>';
+  const read=async body=>(await checkOfficialPrices(async()=>new Response(body,{headers:{'Content-Type':'text/markdown'}})))
+    .find(r=>r.provider==='google').rates;
+  const rows=await read(section);
+  assert.deepEqual(rows.map(r=>[r.model,r.input,r.output,r.cacheRead]),[['gemini-4-neon','3.2','16','0.16']]);
+  assert.deepEqual(await read(section.replace('1M','1K')),[]);
+  assert.deepEqual(await read(section.replace('Standard','Batch')),[]);
+});
 
 function ledger(t) {
   const db=openStore(':memory:');

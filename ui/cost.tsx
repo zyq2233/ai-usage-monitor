@@ -51,6 +51,7 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
   const [kind,setKind]=useState<'reference'|'historical'|'reported'>('reference')
   const currency='USD'
   const [paymentCurrency,setPaymentCurrency]=useState('')
+  const [subscription,setSubscription]=useState('')
   const [group,setGroup]=useState<'harness'|'model'|'project'>('model')
   const [editing,setEditing]=useState<Payment|true|null>(null)
   const [deleting,setDeleting]=useState<Payment|null>(null)
@@ -80,7 +81,9 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
   }
   const found=data.money.filter(row=>['reference','historical','reported'].includes(row.kind))
   const paymentCurrencies=[...new Set(data.payments.map(row=>row.currency).concat(paymentCurrency||[]))].sort()
-  const visiblePayments=data.payments.filter(p=>!paymentCurrency||p.currency===paymentCurrency)
+  const subscriptions=[...new Set(data.payments.map(p=>p.label))].sort()
+  const activeSubscription=subscriptions.includes(subscription)?subscription:''
+  const visiblePayments=data.payments.filter(p=>(!paymentCurrency||p.currency===paymentCurrency)&&(!activeSubscription||p.label===activeSubscription))
   const included=visiblePayments.filter(p=>p.usdCents!=null)
   const totalPaid=included.reduce((sum,p)=>sum+BigInt(p.usdCents??0),0n)
   const excluded=visiblePayments.length-included.length
@@ -92,6 +95,7 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
     ? {models:kind==='reference'&&entry.models?entry.models:[entry.key]} : {[group]:entry.key})
   const covered=found.find(row=>row.kind===kind&&row.currency===currency)?.records??0
   const known=(key:string)=>found.find(row=>row.kind===key&&row.currency===currency)?.records??0
+  const historyStatus=info.catalogs.hasHistorical?'无匹配费率':'未配置'
   const buckets=data.costBuckets.filter(row=>row.kind.startsWith(kind+'/')&&row.currency===currency)
   const submit=async(event:FormEvent<HTMLFormElement>)=>{
     event.preventDefault()
@@ -117,13 +121,19 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
     </div>
     <Cards cards={[
       {label:'参考 API 等价值',value:shortMoney(estimate('reference')),fullValue:moneyLabel(estimate('reference')),note:`${known('reference')} 条记录 · 标准档参考`},
-      {label:'历史费率估算',value:shortMoney(estimate('historical')),fullValue:moneyLabel(estimate('historical')),note:`${known('historical')} 条覆盖`},
-      {label:'来源报告费用',value:shortMoney(estimate('reported')),fullValue:moneyLabel(estimate('reported')),note:`${known('reported')} 条覆盖`},
+      {label:'历史费率估算',value:known('historical')?shortMoney(estimate('historical')):historyStatus,fullValue:known('historical')?moneyLabel(estimate('historical')):historyStatus,note:known('historical')?`${known('historical')} 条覆盖`:'按请求当日有效的自定义费率'},
+      {label:'来源报告费用',value:known('reported')?shortMoney(estimate('reported')):'无金额字段',fullValue:known('reported')?moneyLabel(estimate('reported')):'无金额字段',note:known('reported')?`${known('reported')} 条覆盖`:'仅统计日志直接给出的金额'},
       {label:'订阅支付 USD 合计',value:included.length?usdCents(totalPaid):'未记录',
         note:included.length+' 笔已计入 · '+excluded+' 笔缺汇率'},
       {label:'当前费用覆盖',value:data.summary.records?percent(100*covered/data.summary.records):'—',note:`${data.summary.records-covered} 条缺少适用费用`},
     ]}/>
-    <div className="grid wide-left">
+    <div className="payment-caption">
+      {kind==='reference'?'按所选参考价折算 API 等值。订阅付款单独列出，不计入估值。':
+        kind==='historical'?'按请求时间匹配服务商、模型和有效期。请在「模型定价 → 历史费率」录入当时的单价。':
+        '仅汇总原始日志的费用字段。金额为零也计入覆盖，缺失时不使用估值代替。'}
+      {kind==='historical'&&<button className="text-button" onClick={()=>go('rates')}>前往模型定价</button>}
+    </div>
+    {(covered>0||kind==='reference')&&<div className="grid wide-left">
       <Panel title={zh(kind)+'趋势'} actions={<button onClick={()=>void action('export',{format:'json',filter})}><Download size={14}/>导出估值明细</button>}>
         <TimePlot rows={data.moneyTrend} filter={filter} series={[{name:currency,values:data.moneyTrend.map(r=>amounts(r.values)),kind:'bar'}]}
           height={220} zoom empty="所选币种和口径暂无适用费用"/>
@@ -131,14 +141,17 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
       <Panel title="费用结构"><Donut entries={buckets.length?buckets.map(r=>({name:r.kind.endsWith('/input')?'非缓存输入':zh(r.kind.split('/')[1]),value:r.amount})):
         entries.map(e=>({name:e.label,value:e.amount}))} height={205}
         onPick={buckets.length?undefined:i=>openGroup(entries[i])}/></Panel>
-    </div>
+    </div>}
     <Panel title="订阅支付记录" className="payments-panel" actions={<>
+      <select aria-label="订阅名称筛选" value={activeSubscription} onChange={e=>setSubscription(e.target.value)} style={{maxWidth:180}}>
+        <option value="">全部订阅</option>
+        {subscriptions.map(label=><option key={label} value={label}>{label}</option>)}</select>
       <select aria-label="订阅支付币种筛选" value={paymentCurrency} onChange={e=>setPaymentCurrency(e.target.value)}>
         <option value="">全部币种</option>
         {paymentCurrencies.map(code=><option key={code} value={code}>{displayCode(code)}</option>)}</select>
       <button disabled={!online||fx==='refreshing'} onClick={()=>refreshRates(true)}>{!online?'联网查询已关闭':fx==='refreshing'?'正在更新汇率…':'更新汇率'}</button>
       <button className="primary" onClick={()=>beginEdit(true)}>记一笔支付</button></>}>
-      <div className="payment-caption">按日期显示整期支付，不随模型或项目筛选。</div>
+      <div className="payment-caption">按日期、订阅名称和币种合计整期付款，不随数据源、模型或项目筛选。</div>
       {(hasForeign||fx)&&<div className="panel-body muted">
         {!online?'当前仅使用已缓存的公开汇率。':fx==='unavailable'?'汇率暂不可用。已有汇率沿用上次成功值。':'USD 等值按最新可用公开汇率折算。'}
         {excluded>0&&' '+excluded+' 笔缺少汇率，尚未计入美元合计。'}

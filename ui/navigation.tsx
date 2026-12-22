@@ -63,7 +63,7 @@ export function QuickFind({info,go,close}:{info:Config;go:Navigate;close:()=>voi
   const term=search.trim().toLowerCase()
   const hits=[
     ...navigation.map(([page,label,icon])=>({icon,title:label,group:'页面',search:page+' '+label,run:()=>go(page)})),
-    ...info.catalogs.models.map(row=>({icon:Box,title:row.label,group:'模型',search:row.label,run:()=>go('models',{models:[row.key]})})),
+    ...info.catalogs.models.map(row=>({icon:Box,title:row.label,group:'模型',search:row.label,run:()=>go('models',{harness:undefined,models:[row.key]})})),
     ...info.catalogs.projects.map(row=>({icon:Folder,title:row.alias,group:'项目',search:row.alias,run:()=>go('sessions',{project:row.id,session:undefined})})),
   ].filter(item=>item.search.toLowerCase().includes(term)).slice(0,40)
   if (term) hits.push({icon:ListFilter,title:'在请求日志中搜索 “'+search.trim()+'”',group:'日志',search:term,run:()=>go('records',{search:search.trim()})})
@@ -163,7 +163,13 @@ export function Header({page,previous,back,info,filter,change,period,scan,scanni
 }
 
 export function Filters({filter,change,info,page}:FilterProps) {
-  const hasFilters=filterFields.some(key=>key==='models'?Boolean(filter.models?.length):filter[key]!=null)
+  const performance=page==='performance'
+  const hasFilters=filterFields.some(key=>key==='models'?Boolean(filter.models?.length):!(performance&&key==='harness')&&filter[key]!=null)
+  const models=info.catalogs.models.filter(m=>!filter.harness||m.harnesses.includes(filter.harness))
+  const switchSource=(harness?:string)=>{
+    const compatible=filter.models?.filter(key=>!harness||info.catalogs.models.some(m=>m.key===key&&m.harnesses.includes(harness)))
+    change({harness,models:compatible?.length?compatible:undefined,session:undefined,project:undefined,grain:undefined,tier:undefined,effort:undefined})
+  }
   const multi=(filter.models?.length??0)>1
   const tag=(label:string,patch:Partial<Filter>)=><button className="filter-tag" title={label} onClick={()=>change(patch)}>
     <span>{label}</span><X size={13}/></button>
@@ -171,13 +177,13 @@ export function Filters({filter,change,info,page}:FilterProps) {
   const project=info.catalogs.projects.find(row=>row.id===filter.project)
   return <section className="filter-region" aria-label="全局筛选">
     <div className="toolbar filter-row">
-      <label className="picker"><Layers size={15}/><select aria-label="数据源" value={filter.harness??''} onChange={e=>change({harness:e.target.value||undefined})}>
-        <option value="">全部数据源</option>
+      <label className="picker"><Layers size={15}/><select aria-label="数据源" value={filter.harness??''} onChange={e=>switchSource(e.target.value||undefined)}>
+        {!performance&&<option value="">全部数据源</option>}
         {Object.entries(info.harnesses).map(([key,value])=><option key={key} value={key}>{value}</option>)}</select><ChevronDown size={13}/></label>
       <label className="picker"><Box size={15}/><select aria-label="模型" value={multi?'multi':filter.models?.[0]??''} title={selectedModel?.label}
         onChange={e=>change({models:e.target.value?[e.target.value]:undefined})}>
         <option value="">全部模型</option>{multi&&<option value="multi" disabled>已选 {filter.models?.length} 个模型</option>}
-        {info.catalogs.models.map(model=><option value={model.key} key={model.key}>{model.label}</option>)}</select><ChevronDown size={13}/></label>
+        {models.map(model=><option value={model.key} key={model.key}>{model.label}</option>)}</select><ChevronDown size={13}/></label>
       <label className="picker"><Folder size={15}/><select aria-label="项目" value={filter.project??''} title={project?.alias}
         onChange={e=>change({project:e.target.value||undefined})}>
         <option value="">全部项目</option><option value="unknown">未知归属</option>
@@ -196,7 +202,7 @@ export function Filters({filter,change,info,page}:FilterProps) {
       {filter.bucketAt!=null&&tag(timeLabel(filter.bucketAt,filter.zone),{bucketAt:undefined})}
       {filter.unpriced&&tag(zh(filter.unpriced)+'缺口',{unpriced:undefined,currency:undefined})}
       {filter.referenceAt!=null&&page!=='cost'&&tag('参考价快照日期 '+new Date(filter.referenceAt).toISOString().slice(0,10),{referenceAt:undefined})}
-      {hasFilters&&<button className="text-button" onClick={()=>change(clear)}>清除筛选</button>}
+      {hasFilters&&<button className="text-button" onClick={()=>change(performance?{...clear,harness:filter.harness}:clear)}>清除筛选</button>}
       <span className="spacer"/>
       <div className="interval">
         <label className="picker"><Clock3 size={15}/><span>统计粒度</span>

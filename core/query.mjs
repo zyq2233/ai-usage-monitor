@@ -598,14 +598,24 @@ function timelineTime(row,at,bucket) {
 
 export function catalogs(db) {
   const en=englishUI(db);
-  const models = db.prepare("SELECT DISTINCT provider,model FROM usage WHERE basis<>'covered_initial_baseline' ORDER BY provider,model LIMIT 1500").all()
-    .map(({provider,model})=>{
+  const models = db.prepare(`SELECT provider,model,group_concat(harness) AS sources FROM (
+      SELECT DISTINCT provider,model,harness FROM usage WHERE basis<>'covered_initial_baseline'
+      UNION SELECT provider,model,'codex' FROM codex_turns
+    ) GROUP BY provider,model ORDER BY provider,model LIMIT 1500`).all()
+    .map(({provider,model,sources})=>{
       const target=referenceIdentity(provider,model);
-      return {key:json([provider,model]),label:modelLabel(model,provider,en),referenceKey:json([target.provider,target.model])};
+      return {key:json([provider,model]),label:modelLabel(model,provider,en),referenceKey:json([target.provider,target.model]),harnesses:sources.split(',')};
     });
   const projects = db.prepare('SELECT id,alias FROM projects ORDER BY alias LIMIT 1500').all()
     .map(row=>({...row,alias:projectLabel(row.id,row.alias,en)}));
-  return {models,projects};
+  const health=db.prepare(`SELECT harness,
+    sum(basis<>'covered_initial_baseline') AS records,
+    sum(basis='covered_initial_baseline') AS duplicates,
+    sum(at IS NULL AND basis<>'covered_initial_baseline') AS undated,
+    count(reported) AS reported
+    FROM usage GROUP BY harness ORDER BY harness`).all();
+  const hasHistorical=!!db.prepare("SELECT 1 FROM rates WHERE kind='historical' LIMIT 1").get();
+  return {models,projects,health,hasHistorical};
 }
 
 export function exportUsage(db,input,path,format = 'json',progress = () => {}) {

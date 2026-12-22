@@ -16,7 +16,8 @@ const deepSeekModels = ['deepseek-flash','deepseek-v4-pro'];
 const openAI = 'https://developers.openai.com/api/docs/models/';
 const deepSeek = 'https://api-docs.deepseek.com/quick_start/pricing/';
 const openAIPage = model => openAI+model+'.md';
-export const officialPriceURLs = Object.freeze([...openAIModels.map(openAIPage),deepSeek]);
+const google = 'https://aistudio.google.com/docs/pricing';
+export const officialPriceURLs = Object.freeze([...openAIModels.map(openAIPage),deepSeek,google]);
 const priceText = /^\$([0-9]+(?:\.[0-9]+)?)$/;
 const parsePrice = text => {
   const value=priceText.test(text ?? '') && decimal(text.slice(1));
@@ -37,8 +38,7 @@ function textRates(model,short,long) {
 export const bundledOpenAIRates = openAICatalog.flatMap(([model,verified,short,long])=>
   textRates(model,short,long).map(rule=>({...rule,verified})));
 
-// Standard paid Gemini Developer API token prices. Keep this a local
-// snapshot: the online checker only contacts OpenAI and DeepSeek.
+// Standard paid Gemini Developer API token prices.
 export const bundledGeminiRates = [
   ['gemini-4-carbon','4','0.2','20'],
   ['gemini-4-neon','3','0.15','15'],
@@ -46,8 +46,29 @@ export const bundledGeminiRates = [
   ['gemini-helium','1.5','0.075','7.5'],
 ].map(([model,input,cacheRead,output])=>({
   ...identity('google',model,'standard'),input,cacheRead,output,
-  verified:'2026-12-21',source:'https://aistudio.google.com/docs/pricing#'+model,
+  verified:'2026-12-21',source:google+'#'+model,
 }));
+
+function parseGemini(doc) {
+  const sections=doc.split(/^## /m);
+  return bundledGeminiRates.flatMap(({model,source})=>{
+    const section=sections.find(s=>s.split('\n',1)[0].trim().endsWith('{#'+model+'}'));
+    const table=section?.match(/^Standard\s*<table>([\s\S]*?)<\/table>/m)?.[1];
+    if (!table) return [];
+    const rows=[...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(row=>
+      [...row[1].matchAll(/<t[hd]>([\s\S]*?)<\/t[hd]>/g)].map(cell=>cell[1].trim()));
+    if (rows[0]?.[2]!=='Paid Tier, per 1M tokens in USD') return [];
+    const amount=label=>{
+      const matches=rows.filter(r=>r[0]===label);
+      if (matches.length!==1 || matches[0].length!==3) return null;
+      const [price,...notes]=matches[0][2].split('\n');
+      if (notes.some(line=>line.trim() && !line.startsWith('Implicit caching only'))) return null;
+      return parsePrice(price.trim());
+    };
+    const input=amount('Input price'),output=amount('Output price (including thinking tokens)'),cacheRead=amount('Context caching price');
+    return input && output && cacheRead ? [{...identity('google',model,'standard'),source,input,output,cacheRead}] : [];
+  });
+}
 
 function parseOpenAI(doc, model) {
   const title=doc.match(/^# (.+)$/m)?.[1].trim().toLowerCase().replace(/\s+/g,'-');
@@ -132,11 +153,13 @@ export async function checkOfficialPrices(fetchPage = globalThis.fetch) {
     ...openAIModels.map(model=>({provider:'openai',models:[model],url:openAIPage(model),
       mime:/^(?:text\/markdown|text\/plain)\b/i,parse:body=>parseOpenAI(body,model)})),
     {provider:'deepseek-official',models:deepSeekModels,url:deepSeek,mime:/^text\/html\b/i,parse:parseDeepSeek},
+    {provider:'google',models:bundledGeminiRates.map(r=>r.model),url:google,mime:/^text\/markdown\b/i,parse:parseGemini},
   ];
   return Promise.all(targets.map(async ({provider,models,url,mime,parse})=>{
     const source={provider,models,url};
     try {
-      const response=await fetchPage(url,{method:'GET',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(12000)});
+      const response=await fetchPage(url,{method:'GET',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(12000),
+        ...(url===google?{headers:{Accept:'text/markdown'}}:{})});
       if (!response.ok || !mime.test(response.headers.get('content-type')??'')) {
         await response.body?.cancel();
         return {...source,state:response.ok?'unrecognized':'unavailable',rates:[]};

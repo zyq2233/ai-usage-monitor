@@ -119,8 +119,8 @@ async function scanJsonl(db,source,path,key,counts,control) {
 async function scanSourceDb(db,source,path,key,counts,control) {
   const main = fileStamp(path);
   const wal = fileExists(path+'-wal') ? fileStamp(path+'-wal') : null;
-  // Replay existing DBs once when the timing parser changes.
-  const signature = json([main,wal,2]);
+  // Recompute OpenCode coverage for sessions with no surviving messages.
+  const signature = json([main,wal,source.harness==='opencode'?3:2]);
   const saved = control.recheck ? null : readCursor(db,source.id,key);
   if (saved?.signature === signature && saved.finished) { counts.unchanged++; return saved.state.schema; }
   const input = openSourceDb(path);

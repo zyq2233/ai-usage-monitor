@@ -20,6 +20,9 @@ test('OpenCode v2 measures provider streams separately from tool completion and 
   const write={row:r=>rows.push(r),skip:(code,n)=>{skips[code]=n}};
   reader.skips(write);
   assert.equal(skips.session_usage_gap_tokens,8);
+  db.exec("INSERT INTO session_v2 VALUES ('empty',10,20,0,4,1,NULL),('fork',20,0,0,5,0,'parent')");
+  reader.skips(write);
+  assert.equal(skips.session_usage_gap_tokens,43);
   reader.page(-1,10,write);
   assert.equal(rows.length,3);
   assert.deepEqual(rows.map(r=>[r.grain,r.basis,r.duration,r.ttft,r.generationMs]),[

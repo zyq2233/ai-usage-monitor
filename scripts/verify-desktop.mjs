@@ -46,7 +46,7 @@ try {
     globalThis.qaPriceRequests=[];
     network.fetch=async (url,options)=>{
       const entry={url,method:options.method,credentials:options.credentials,redirect:options.redirect,
-        hasBody:options.body!=null,hasHeaders:options.headers!=null};
+        hasBody:options.body!=null,headers:options.headers};
       globalThis.qaPriceRequests.push(entry);
       if(typeof globalThis.qaPriceFixture!=='string') {
         try {
@@ -184,18 +184,28 @@ try {
       safeCheck('Codex historical TPS reports real values, effective samples and dates, preserves Token metrics and is idempotent');
       safeCheck('TTFT and distributions');
       const harness=window.getByRole('combobox',{name:'数据源',exact:true});
+      const models=window.getByRole('combobox',{name:'模型',exact:true});
+      assert.equal(await harness.inputValue(),'codex');
+      assert.doesNotMatch(await models.innerText(),/demo-gemini-flash/);
       for (const id of ['antigravity','opencode','dsh']) {
         await harness.selectOption(id);
+        if(id==='antigravity'){
+          assert.match(await models.innerText(),/demo-gemini-flash/);
+          await models.selectOption({index:1});
+        }else assert.equal(await models.inputValue(),'');
         await window.locator('main[aria-busy=false]').waitFor();
         await window.locator('.perf-head').getByRole('heading',{name:/请求级性能|轮次性能/}).waitFor();
         assert.equal(await button.count(),0);
         assert.doesNotMatch(await window.locator('main').innerText(),/Codex 轮次|回填 Codex/);
       }
-      await harness.selectOption('');
+      assert.equal(await harness.locator('option[value=""]').count(),0);
+      await harness.selectOption('codex');
       await button.waitFor();
-      safeCheck('performance adapts to each non-Codex source and restores the mixed view');
+      safeCheck('performance selects one source and can return to Codex');
     }
     if (name==='项目与会话') {
+      await window.getByRole('combobox',{name:'数据源',exact:true}).selectOption('');
+      await window.locator('main[aria-busy=false]').waitFor();
       const list=window.locator('section.panel').filter({has:window.getByRole('heading',{name:'会话列表'})});
       await list.locator('tbody tr').first().click();
       await window.getByRole('button',{name:'在日志中查看'}).waitFor();
@@ -243,6 +253,11 @@ try {
       await yen.getByText('尚未计入',{exact:true}).waitFor();
       await yen.getByText('暂无可用汇率',{exact:true}).waitFor();
       const subtotal=window.locator('.stat').filter({hasText:'订阅支付 USD 合计'});
+      const subscription=window.getByRole('combobox',{name:'订阅名称筛选'});
+      await subscription.selectOption('测试订阅');
+      assert.equal(await yen.count(),0);
+      await subscription.selectOption('');
+      await yen.waitFor();
       await subtotal.getByText('USD 100.00',{exact:true}).waitFor();
       await app.evaluate(()=>{globalThis.qaFXMode='live';});
       await payments.getByRole('button',{name:'更新汇率',exact:true}).click();
@@ -289,7 +304,7 @@ try {
       await remove.waitFor({state:'detached'});
       assert.deepEqual((await ledger()).payments,before.payments);
       assert.deepEqual((await ledger()).summary,before.summary);
-      await window.getByText('测试订阅',{exact:true}).waitFor();
+      await payments.getByRole('cell',{name:'测试订阅',exact:true}).waitFor();
       safeCheck('USD and JPY share the default table with live and cached FX, missing-rate exclusion, and exact totals');
       safeCheck('currency codes and Chinese names search in one field, with editing and confirmed deletion preserving the ledger');
     }
@@ -371,8 +386,9 @@ try {
   const requests=await app.evaluate(()=>globalThis.qaPriceRequests);
   assert.equal(requests.length,officialPriceURLs.length*2);
   assert.equal(requests.length,count);
-  assert.ok(requests.every(v=>['developers.openai.com','api-docs.deepseek.com'].includes(new URL(v.url).host)&&
-    v.method==='GET'&&v.credentials==='omit'&&v.redirect==='error'&&!v.hasBody&&!v.hasHeaders));
+  assert.ok(requests.every(v=>['developers.openai.com','api-docs.deepseek.com','aistudio.google.com'].includes(new URL(v.url).host)&&
+    v.method==='GET'&&v.credentials==='omit'&&v.redirect==='error'&&!v.hasBody));
+  for(const v of requests)assert.deepEqual(v.headers,v.url==='https://aistudio.google.com/docs/pricing'?{Accept:'text/markdown'}:undefined);
   safeCheck('official price check is click-only, previews real pages, and appends confirmed exact-scope differences without sending local data');
   await window.getByRole('button',{name:'历史费率',exact:true}).click();
   const importFile=join(temp,'reviewed-rates.json');

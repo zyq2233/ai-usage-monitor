@@ -95,8 +95,8 @@ function sessionGap(db) {
       SELECT session_id,sum(${parts}) AS recorded FROM session_message
       WHERE type IN ('assistant','compaction') AND json_valid(data) AND json_type(data,'$.tokens')='object'
       GROUP BY session_id
-    ) SELECT coalesce(sum(max(0,(${total})-m.recorded)),0) AS gap
-    FROM session_v2 s JOIN messages m ON m.session_id=s.id ${root}`).get().gap;
+    ) SELECT coalesce(sum(max(0,(${total})-coalesce(m.recorded,0))),0) AS gap
+    FROM session_v2 s LEFT JOIN messages m ON m.session_id=s.id ${root}`).get().gap;
 }
 
 export function openCodeReader(db) {

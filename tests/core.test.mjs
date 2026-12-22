@@ -560,7 +560,7 @@ test('2.0.1 · official prices use fixed unauthenticated requests and append onl
     assert.equal(request.credentials,'omit');
     assert.equal(request.redirect,'error');
     assert.equal(request.body,undefined);
-    assert.equal(request.headers,undefined);
+    assert.deepEqual(request.headers,url==='https://aistudio.google.com/docs/pricing'?{Accept:'text/markdown'}:undefined);
     if(url.endsWith('/gpt-6.2-sol.md'))
       return new Response(sample,{headers:{'Content-Type':'text/markdown'}});
     if(url.endsWith('/gpt-6.2-astra.md'))
@@ -569,7 +569,7 @@ test('2.0.1 · official prices use fixed unauthenticated requests and append onl
   });
   assert.deepEqual(new Set(hit),new Set(officialPriceURLs));
   assert.ok(hit.includes('https://developers.openai.com/api/docs/models/gpt-6.3-astra.md'));
-  assert.ok(hit.every(url=>['developers.openai.com','api-docs.deepseek.com'].includes(new URL(url).host)));
+  assert.ok(hit.every(url=>['developers.openai.com','api-docs.deepseek.com','aistudio.google.com'].includes(new URL(url).host)));
   assert.equal(results.filter(r=>r.state==='matched').length,1);
   assert.equal(results.filter(r=>r.state==='unrecognized').length,1);
   assert.equal(results.filter(r=>r.state==='unavailable').length,officialPriceURLs.length-2);

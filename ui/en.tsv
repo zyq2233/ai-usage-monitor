@@ -242,7 +242,7 @@ Codex 计时回填|Codex timing backfill
 费率变化|Changed
 · 相同|· Unchanged
 · 保留原价（无可靠匹配）|· Current rate kept (no reliable match)
-查询只读取 OpenAI 和 DeepSeek 的公开定价页面。确认后追加本地参考费率版本，保留历史费率。|The check reads public OpenAI and DeepSeek pricing pages. Saving adds a reference version and keeps rate history.
+查询只读取 OpenAI、Google 和 DeepSeek 的公开定价页面。确认后追加本地参考费率版本，保留历史费率。|The check reads public OpenAI, Google and DeepSeek prices. Saving adds a reference version and keeps rate history.
 服务商 / 模型|Provider / model
 档位 / 输入上下文 / 缓存写入条件|Tier / input context / cache-write condition
 新版本生效时间|New version effective time
@@ -748,7 +748,9 @@ USD 等值|USD equivalent
 多|High
 查找模型|Find a model
 联网查询已关闭|Online lookups off
-按日期显示整期支付，不随模型或项目筛选。|Full payments for overlapping dates, independent of model and project filters.
+按日期、订阅名称和币种合计整期付款，不随数据源、模型或项目筛选。|Full payments by date, subscription and currency, independent of source, model and project filters.
+订阅名称筛选|Filter subscriptions
+全部订阅|All subscriptions
 当前仅使用已缓存的公开汇率。|Only cached exchange rates are in use.
 生成时长|Generation time
 正在打开本地账本|Opening your local ledger
@@ -824,7 +826,22 @@ Codex 轮次|Codex turns
 步骤开始时间|Step start
 步骤完成时间|Step completion
 自定义接入 · custom|Custom endpoint · custom
-Gemini 使用内置文本价格。DeepSeek 同款模型共用参考价，按请求时间自动选择峰谷。|Gemini uses bundled text prices. DeepSeek aliases share a reference price with peak hours determined by request time.
+Gemini 支持检查标准文本价格。DeepSeek 同款模型共用参考价，按请求时间自动选择峰谷。|Check standard Gemini text prices. DeepSeek aliases share a reference price with peak hours determined by request time.
+在这里录入当时适用的单价和生效日期。历史估算仅匹配原服务商与模型，不会自动套用当前参考价。|Enter the price and effective date at the time. Historical estimates match the original provider and model without substituting today's price.
+无匹配费率|No matching rate
+无金额字段|No cost field
+按请求当日有效的自定义费率|Custom rate at request time
+仅统计日志直接给出的金额|Only costs included in logs
+按所选参考价折算 API 等值。订阅付款单独列出，不计入估值。|API equivalent at the selected price. Subscription payments are shown separately.
+按请求时间匹配服务商、模型和有效期。请在「模型定价 → 历史费率」录入当时的单价。|Matches provider, model and effective dates. Enter past prices in Model pricing → Historical rates.
+仅汇总原始日志的费用字段。金额为零也计入覆盖，缺失时不使用估值代替。|Only costs in the logs count. Zero counts as reported. Estimates never replace missing costs.
+前往模型定价|Open model pricing
+历史数据完整性|Ledger coverage
+计入统计|Included
+缺少日期|Undated
+已排除的重复累计|Duplicate totals excluded
+日志含金额|Cost reported
+缺少日期的记录只计入全部历史。已确认重复的累计行保留在账本中，不再相加。|Undated records count only in all history. Confirmed duplicate totals remain stored but are excluded.
 峰时|Peak
 谷时|Off-peak
 会话汇总超出可归属消息的 Token 数|Session tokens not accounted for by messages

@@ -110,7 +110,7 @@ export function ModelsPage({data,info,filter,change,go}:PageProps) {
       <Panel title="服务档位分布"><Donut entries={groupDonut(data.groups.tier.map(r=>({...r,label:zh(r.label)})))}/></Panel>
     </div>
     <Panel title="多模型比较" actions={<><input type="search" aria-label="查找模型" placeholder="查找模型" value={find} onChange={e=>setFind(e.target.value)}/><button onClick={()=>change({models:undefined})} disabled={!modelSet.length}>清除比较</button></>}>
-      <div className="chips">{info.catalogs.models.filter(m=>m.label.toLowerCase().includes(find.toLowerCase().trim())).map(item=><label key={item.key} className={modelSet.includes(item.key)?'chosen':''}>
+      <div className="chips">{info.catalogs.models.filter(m=>(!filter.harness||m.harnesses.includes(filter.harness))&&m.label.toLowerCase().includes(find.toLowerCase().trim())).map(item=><label key={item.key} className={modelSet.includes(item.key)?'chosen':''}>
         <input type="checkbox" disabled={modelSet.length>=30&&!modelSet.includes(item.key)} checked={modelSet.includes(item.key)} onChange={e=>change({models:e.target.checked?[...modelSet,item.key]:modelSet.filter(key=>key!==item.key)})}/>{item.label}
       </label>)}</div>
       <DataTable rows={data.groups.model} columns={groupsColumns} rowKey={r=>r.key} onPick={r=>byModel(go,r)}/>
