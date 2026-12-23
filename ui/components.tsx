@@ -184,8 +184,10 @@ export function TimePlot({rows,filter,series,onPick,...props}:PlotProps&{rows:{a
 }
 
 export function UsageTrend({rows,filter,onPick,kind='tokens',height,zoom=false}:{rows:Trend[];filter:Filter;
-  onPick?:(time:number)=>void;kind?:'tokens'|'cache'|'rate'|'requests';height?:number;zoom?:boolean}) {
-  const series:Series[]=kind==='cache'?[{name:'缓存读取',values:rows.map(r=>r.cache_read),kind:'bar'},
+  onPick?:(time:number)=>void;kind?:'tokens'|'cache'|'rate'|'requests'|'input'|'output'|'read'|'write';height?:number;zoom?:boolean}) {
+  const series:Series[]=kind==='input'||kind==='output'?[{name:kind==='input'?'输入':'输出',values:rows.map(r=>r[kind]),area:true}]:
+    kind==='read'||kind==='write'?[{name:kind==='read'?'缓存读取':'缓存写入',values:rows.map(r=>kind==='read'?r.cache_read:r.cache_write),kind:'bar'}]:
+    kind==='cache'?[{name:'缓存读取',values:rows.map(r=>r.cache_read),kind:'bar'},
     {name:'缓存写入',values:rows.map(r=>r.cache_write),kind:'bar'}]:kind==='rate'?
     [{name:'加权命中率 %',values:rows.map(r=>r.cacheRate),area:true}]:kind==='requests'?
     [{name:'请求级记录',values:rows.map(r=>r.requests),kind:'bar'}]:

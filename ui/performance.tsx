@@ -128,10 +128,10 @@ export function PerformancePage(props:PageProps) {
         {metrics.map(id=><option key={id} value={id}>{perfLabel[id]}</option>)}</select>
         <select aria-label="性能粒度" value={filter.grain??''} onChange={e=>change({grain:e.target.value||undefined})}>
         <option value="">所有记录粒度</option><option value="request">请求级</option><option value="turn">轮次级</option></select></>}>
-        <TimePlot rows={data.perfTrend} filter={filter} series={series} height={205} zoom empty="所选范围未记录匹配的计时字段"/>
+        <TimePlot unit={isTPS(focus)?' T/s':' s'} rows={data.perfTrend} filter={filter} series={series} height={205} zoom empty="所选范围未记录匹配的计时字段"/>
       </Panel>
       <Panel title="指标分布">
-        <Plot labels={bands.map(b=>isTPS(focus)?exact(b.start):(b.start/1000).toFixed(1)+'s')}
+        <Plot labels={bands.map(b=>(b.end==null?'≥ ':'')+(isTPS(focus)?Number(b.start.toFixed(2))+' T/s':Number((b.start/1000).toFixed(3))+'s'))}
           series={[{name:'样本数',values:bands.map(b=>b.n),kind:'bar'}]} height={205} empty="该指标尚无样本"/>
       </Panel>
     </div>
@@ -145,19 +145,19 @@ export function PerformancePage(props:PageProps) {
       </div>
     </Panel>
     </>}
-    <Panel title="请求计时覆盖" className="request-performance">
+    {(!showCodex||requestMetrics.some(k=>p[k].n>0))&&<Panel title="请求计时覆盖" className="request-performance">
       <DataTable rows={requestMetrics.map(key=>({key,label:perfLabel[key],sample:p[key],metric:key}))} columns={[
         ...columns,{key:'reason',label:'缺失证据',cell:r=>r.sample.missing||!r.sample.n?perfEvidence[r.metric]:'—'},
       ]} onPick={row=>setFocus(row.metric)}/>
-    </Panel>
+    </Panel>}
     {showCodex&&<TurnTable {...props}/>}
-    <div className="grid">
+    <div className={showCodex?undefined:"grid"}>
       <Panel title="模型性能比较"><DataTable rows={data.perfModels.filter(row=>row[focus].n)
         .sort((a,b)=>b[focus].n-a[focus].n).slice(0,8).map(row=>({...row,sample:row[focus],metric:focus}))}
         columns={columns} onPick={row=>go('records',{models:[row.key]})}/></Panel>
-      <Panel title={recordsFilter.grain==='turn'?'轮次耗时排行':'请求耗时排行'} actions={openButton('查看日志',()=>go('records',recordsFilter))}>
+      {!showCodex&&<Panel title={recordsFilter.grain==='turn'?'轮次耗时排行':'请求耗时排行'} actions={openButton('查看日志',()=>go('records',recordsFilter))}>
         <MiniRecords {...props} filter={recordsFilter} slow count={10}/>
-      </Panel>
+      </Panel>}
     </div>
   </>
 }

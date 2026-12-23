@@ -47,6 +47,8 @@ try {
   foreach ($dependency in @('fzstd','jsbi')) {
     Copy-Item -LiteralPath (Join-Path $project "node_modules/$dependency") -Destination $runtimePackages -Recurse
   }
+  & node --input-type=module -e "import {pathToFileURL} from 'node:url'; await import(pathToFileURL(process.argv[1]))" (Join-Path $core 'service.mjs')
+  if ($LASTEXITCODE -ne 0) { throw 'Missing packaged runtime dependency.' }
   $licenses = (New-Item -ItemType Directory (Join-Path $bundle 'licenses')).FullName
   Move-Item -LiteralPath (Join-Path $bundle 'LICENSE') -Destination (Join-Path $licenses 'electron-LICENSE')
   $frontend = @('react','react-dom','echarts','zrender','tslib','lucide-react','@fontsource-variable/noto-sans-sc','@fontsource-variable/jetbrains-mono')

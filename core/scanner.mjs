@@ -56,6 +56,10 @@ function writer(db,source,key,counts,reasons) {
       else if (result) counts.inserted++;
       else { counts.duplicates++; reason('existing_or_suppressed'); }
     },
+    inherited(eventKey,loc) {
+      const id=alias(getSetting(db,'identitySalt'),'usage:dsh',eventKey);
+      db.prepare("UPDATE usage SET basis='inherited_seed' WHERE id=? AND source=? AND file=? AND loc=? AND harness='dsh'").run(id,source.id,key,loc);
+    },
     turn:source.harness === 'codex' ? createCodexTurnWriter(db,source) : undefined,
     parsed() { counts.parsed++; },
     skip:reason,
@@ -81,7 +85,14 @@ async function scanJsonl(db,source,path,key,counts,control) {
     offset = cursor.offset;
     state = cursor.state;
   }
-  if (!offset && source.harness === 'dsh') state.cut = seedBoundary(path,stamp.size);
+  if (source.harness==='dsh' && (!offset || state.seeded)) {
+    const cut=seedBoundary(path,stamp.size);
+    if(cut!=null && state.cut!==cut) {
+      // Re-read the same session and prove inherited IDs, not just byte offsets.
+      offset=0;
+      state={stepTiming:true,cut};
+    }
+  }
   const parseLine = source.harness === 'codex' ? codexLine : dshLine;
   const sourceWrite = writer(db,source,key,counts,control.reasons);
   const result = {};
@@ -120,7 +131,8 @@ async function scanSourceDb(db,source,path,key,counts,control) {
   const main = fileStamp(path);
   const wal = fileExists(path+'-wal') ? fileStamp(path+'-wal') : null;
   // Recompute OpenCode coverage for sessions with no surviving messages.
-  const signature = json([main,wal,source.harness==='opencode'?3:2]);
+  const parserVersion={opencode:4,antigravity:3};
+  const signature = json([main,wal,parserVersion[source.harness]]);
   const saved = control.recheck ? null : readCursor(db,source.id,key);
   if (saved?.signature === signature && saved.finished) { counts.unchanged++; return saved.state.schema; }
   const input = openSourceDb(path);
@@ -145,7 +157,7 @@ async function scanSourceDb(db,source,path,key,counts,control) {
 }
 
 function scanLegacy(db,source,path,key,counts,control) {
-  const signature = json(fileStamp(path));
+  const signature = json([fileStamp(path),'legacy-usage-v2']);
   if (!control.recheck && readCursor(db,source.id,key)?.signature === signature) { counts.unchanged++; return true; }
   const output = writer(db,source,key,counts,control.reasons);
   let value;
@@ -245,7 +257,7 @@ export async function scan(db,{ auto = true, only = null, cancelled = () => fals
         count(at) AS timestamps,count(CASE WHEN grain='turn' THEN duration END) AS turnDurations,
         count(CASE WHEN grain='request' AND basis<>'message_usage' THEN duration END) AS requestDurations,
         count(ttft) AS requestTTFT,count(generation_ms) AS generationDurations FROM usage
-        WHERE source=? AND basis<>'covered_initial_baseline'`).get(entry.id);
+        WHERE source=? AND basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')`).get(entry.id);
       if (harness==='codex') {
         coverage.turnDurations=db.prepare('SELECT count(duration) AS n FROM codex_turns WHERE source=?').get(entry.id).n;
       }
@@ -264,6 +276,9 @@ export async function scan(db,{ auto = true, only = null, cancelled = () => fals
     }
     const state = cancelled() ? 'cancelled' : totals.errors || totals.issues || totals.skipped || totals.deferred ? 'partial' : 'done';
     const finish = { ...totals, state, elapsed:Date.now()-started, sources:diagnostics };
+    // Keep recent successful idle scans and all runs with changes or failures.
+    db.prepare(`DELETE FROM scans WHERE id<? AND state='done' AND json_extract(detail,'$.inserted')=0
+      AND json_extract(detail,'$.updated')=0 AND json_extract(detail,'$.errors')=0 AND json_extract(detail,'$.issues')=0`).run(id-500);
     db.prepare('UPDATE scans SET finished=?,state=?,detail=? WHERE id=?').run(Date.now(),state,json(finish),id);
     notify(true);
     return finish;

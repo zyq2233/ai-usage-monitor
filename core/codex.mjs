@@ -128,6 +128,9 @@ export function codexLine(event, state, { path, loc, write }) {
     return;
   }
   if (event?.type === 'thread.started' && event.thread_id) {
+    if (state.session!==fingerprint(event.thread_id)) {
+      for(const k of Object.keys(state)) if(k!=='ordinal') delete state[k];
+    }
     state.recognized = true;
     state.session = fingerprint(event.thread_id);
     return;
@@ -149,6 +152,7 @@ export function codexLine(event, state, { path, loc, write }) {
     const tokens = usage(event.usage);
     if (!tokens) return;
     write.row({ key: `exec:${state.session}:${state.ordinal}`, session: state.session, at, loc,
+      model:state.model,provider:state.provider,project:state.project,tier:state.tier,effort:state.effort,
       grain:'turn', status:'success', schema:'codex-exec-jsonl', basis:'reported_turn_usage', tokens });
     return;
   }
@@ -179,12 +183,19 @@ export function codexLine(event, state, { path, loc, write }) {
         writeBaseline(row,delta(totals,tokens),state,write);
       }
       if (!belongsToSnapshot || equal(prior.tokens,tokens)) {
-        write.row({ ...row, key:`response:${response}`, replaces:belongsToSnapshot ? prior.key : undefined,
+        write.row({ ...row, key:`response:${response}`, identities:belongsToSnapshot ? prior.identities : undefined, replaces:belongsToSnapshot ? prior.key : undefined,
           grain:'request', status:'success', basis:'response_usage_record', tokens,
           writeMode:tokens.cacheWrite == null ? 'unknown' : null });
       } else write.issue('response_and_snapshot_usage_conflict',loc);
       state.lastResponse = response;
       state.lastSnapshot = null;
+    }
+    // Promote only a continuous thread counter. Other generations maintain
+    // independent snapshot totals even when the last response happens to match.
+    state.continuous = !belongsToSnapshot && equal(delta(totals,state.total),tokens);
+    if (state.continuous) {
+      state.total=totals;
+      state.totalAt=at;
     }
     state.responseTotals = totals;
     state.responseTokens = tokens;
@@ -207,7 +218,8 @@ export function codexLine(event, state, { path, loc, write }) {
   // Some rollout generations expose both a thread-wide total and a
   // snapshot-local total. A paired last-usage event is already accounted for.
   if (state.responseTokens && (equal(state.responseTotals,totals) ||
-      (state.responseTotals && equal(state.responseTokens,last)))) {
+      (state.responseTotals && equal(state.responseTokens,last) &&
+       !(state.continuous && equal(delta(totals,state.responseTotals),last))))) {
     if (!equal(state.responseTotals,totals) && !state.scopeDifference) {
       state.scopeDifference = true;
       write.issue('paired_response_counter_scope_differs',loc);
@@ -216,9 +228,12 @@ export function codexLine(event, state, { path, loc, write }) {
     state.pending = null;
     return;
   }
+  state.responseTokens=null;
+  state.continuous=false;
   if (equal(totals,before)) return;
   let change = delta(totals,before ?? zero(totals));
   if (!change) {
+    state.resets=(state.resets??0)+1;
     write.issue('cumulative_reset_or_correction',loc);
     state.pending = null;
     state.lastSnapshot = null;
@@ -236,8 +251,10 @@ export function codexLine(event, state, { path, loc, write }) {
   }
   if (hasUsage(change)) {
     const key = `cumulative:${state.session}:${state.ordinal}:${at ?? ''}:${fingerprint(json(totals))}`;
-    state.lastSnapshot = {total:totals,tokens:change,key};
-    write.row({ ...row, key, start:start ?? null, timeBasis:'cumulative_interval',
+    const stable = at == null ? null : ['snapshot',state.session,at,fingerprint(json(totals)),start??'',fingerprint(json(change))].join(':');
+    const identities = stable ? [state.resets ? stable+':reset:'+state.resets : stable] : [];
+    state.lastSnapshot = {total:totals,tokens:change,key,identities};
+    write.row({ ...row, key, identities, start:start ?? null, timeBasis:'cumulative_interval',
       grain:'session_delta', basis:'cumulative_advance', tokens:change, fieldStates:derived });
   }
 }

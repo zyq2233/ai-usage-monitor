@@ -160,11 +160,13 @@ const USAGE = `INSERT INTO usage(id,harness,source,file,session,project,at,start
   provider,model,tier,effort,schema,version,basis,input,output,cache_read,cache_write,reasoning,source_total,total,
   fields,duration,ttft,reported,currency,write_mode,loc,generation_ms) VALUES (${Array(33).fill('?').join(',')})
   ON CONFLICT(id) DO UPDATE SET grain=excluded.grain,status=excluded.status,basis=excluded.basis,
+    at=excluded.at,start=excluded.start,time_basis=excluded.time_basis,loc=excluded.loc,fields=excluded.fields,
+    cache_read=excluded.cache_read,cache_write=excluded.cache_write,reasoning=excluded.reasoning,source_total=excluded.source_total,
     provider=coalesce(excluded.provider,usage.provider),model=coalesce(excluded.model,usage.model),
     tier=coalesce(excluded.tier,usage.tier),effort=coalesce(excluded.effort,usage.effort),
     write_mode=coalesce(excluded.write_mode,usage.write_mode),duration=coalesce(excluded.duration,usage.duration),
     ttft=coalesce(excluded.ttft,usage.ttft),generation_ms=coalesce(excluded.generation_ms,usage.generation_ms)
-  WHERE usage.grain='session_delta' AND excluded.grain='request' AND usage.total IS excluded.total
+  WHERE usage.grain='session_delta' AND usage.basis='cumulative_advance' AND excluded.grain='request' AND usage.total IS excluded.total
     AND usage.input IS excluded.input AND usage.output IS excluded.output`;
 
 export function createWriter(db, source, file) {
@@ -175,9 +177,13 @@ export function createWriter(db, source, file) {
   const issue = db.prepare('INSERT OR IGNORE INTO issues VALUES (?,?,?,?,?)');
   const lookupIdentity = db.prepare('SELECT usage_id FROM usage_identities WHERE alias=?');
   const saveIdentity = db.prepare('INSERT OR IGNORE INTO usage_identities VALUES (?,?)');
-  const findUsage = bigStatement(db,'SELECT total,input,output,status,source,file FROM usage WHERE id=?');
+  const findUsage = bigStatement(db,'SELECT total,input,output,status,source,file,provider,model FROM usage WHERE id=?');
   // OpenCode can commit an unfinished assistant message, then settle it in place.
+  const snapshot = source.harness==='codex' && db.prepare(`SELECT id FROM usage WHERE session=? AND at=? AND source=? AND file=?
+    AND loc=? AND start IS ? AND input IS ? AND output IS ? AND cache_read IS ? AND cache_write IS ? AND reasoning IS ?
+    AND source_total IS ? AND basis='cumulative_advance' LIMIT 2`);
   const settle = openCodeSettlement(db,source.harness);
+  const metadata = db.prepare(`UPDATE usage SET model=coalesce(?,model),provider=coalesce(?,provider) WHERE id=?`);
   const enrich = ['antigravity','opencode','dsh'].includes(source.harness) && db.prepare(`UPDATE usage
     SET at=?,start=coalesce(?,start),time_basis=?,grain=?,basis=coalesce(?,basis),
         duration=coalesce(?,duration),ttft=coalesce(?,ttft),generation_ms=coalesce(?,generation_ms)
@@ -203,23 +209,34 @@ export function createWriter(db, source, file) {
         identities.push(canonical);
       }
       const linked = new Set(identities.map(value => lookupIdentity.get(value)?.usage_id).filter(Boolean));
+      if (snapshot && row.grain==='session_delta' && row.at!=null && row.loc!=null && !linked.size && !findUsage.get(id)) {
+        const t=row.tokens;
+        const found=snapshot.all(session,row.at,source.id,file,row.loc,row.start??null,t.input,t.output,t.cacheRead,t.cacheWrite,t.reasoning,t.sourceTotal);
+        if(found.length>1) { issue.run(source.id,file,row.loc,'ambiguous_identity_bridge',Date.now());return false; }
+        if(found.length) linked.add(found[0].id);
+      }
       if (linked.size > 1) {
         issue.run(source.id,file,row.loc ?? -1,'ambiguous_identity_bridge',Date.now());
         return false;
       }
-      if (linked.size === 1) id = linked.values().next().value;
+      if (linked.size === 1) {
+        id = linked.values().next().value;
+        if(harness==='codex' && id!==canonical) identities.push(canonical);
+      }
       if (suppressed.get(id) || (id!==canonical && suppressed.get(canonical)) || identities.some(identity => suppressed.get(identity))) return false;
       insertSession.run(session, harness, sessionAlias(row.parent), project, row.relation ?? null, row.sessionStart ?? null);
       if (project) createProject.run(project, '项目 ' + project.slice(0, 8));
       if (row.total != null && row.tokens.sourceTotal != null && row.total !== row.tokens.sourceTotal) {
         issue.run(source.id, file, row.loc ?? -1, 'source_total_differs', Date.now());
       }
+      if(row.partial) issue.run(source.id,file,row.loc??-1,'partial_message_usage',Date.now());
       const prior = findUsage.get(id);
-      if (settle && prior?.status==='unknown' && prior.source===source.id && prior.file===file &&
-          row.status!=='unknown' && row.total!=null) {
+      if (settle && prior && prior.source===source.id && prior.file===file &&
+          ((prior.status==='unknown' && row.status!=='unknown') ||
+           (prior.total==null && (row.status===prior.status||prior.status==='unknown'))) && row.total!=null) {
         settle.run(row.status,row.duration,row.tokens.input,row.tokens.output,row.tokens.cacheRead,row.tokens.cacheWrite,
           row.tokens.reasoning,row.tokens.sourceTotal,row.total,json(row.fields),row.reportedAmount,row.currency,
-          row.grain,row.basis,row.ttft??null,row.generationMs??null,id);
+          row.grain,row.basis,row.ttft??null,row.generationMs??null,row.model,row.provider,row.tier,row.effort,row.at??null,row.start??null,id);
         return 'updated';
       }
       const conflict = prior && ['total','input','output'].some(field => {
@@ -227,8 +244,17 @@ export function createWriter(db, source, file) {
         return prior[field] != null && current != null && prior[field] !== current;
       });
       if (conflict) issue.run(source.id,file,row.loc ?? -1,'identity_usage_conflict',Date.now());
+      let metadataChanged=false;
+      if(prior && !conflict && row.total!=null && row.total===prior.total &&
+        ((harness==='antigravity' && identities.length && row.status!=='failed') ||
+         (harness==='opencode' && prior.source===source.id && prior.file===file))) {
+        const better=(old,value)=>value && (!old || (/^(model|provider)-code:/.test(old) && !/^(model|provider)-code:/.test(value)));
+        const model=better(prior.model,row.model)?row.model:null;
+        const provider=better(prior.provider,row.provider)?row.provider:null;
+        if(model||provider) metadataChanged=metadata.run(model,provider,id).changes>0;
+      }
       // A mirrored step may arrive later or in a copied conversation.
-      // Preserve the original usage, model and source location.
+      // Keep counters and provenance while completing the timing.
       if (prior && enrich && !conflict && row.at!=null && row.total!=null && row.total===prior.total &&
           (harness==='antigravity' ? row.basis==='steps' && identities.length && row.status!=='failed' :
             prior.source===source.id && prior.file===file && row.duration!=null)) {
@@ -246,7 +272,7 @@ export function createWriter(db, source, file) {
         ...TOKEN_FIELDS.map(field => row.tokens[field]), row.total, json(row.fields), row.duration ?? null, row.ttft ?? null,
         row.reportedAmount, row.currency, row.writeMode ?? null, row.loc ?? null,row.generationMs??null).changes > 0;
       for (const identity of identities) saveIdentity.run(identity,id);
-      return inserted && prior ? 'updated' : inserted;
+      return metadataChanged || (inserted && prior) ? 'updated' : inserted;
     },
   };
 }
@@ -255,7 +281,9 @@ function openCodeSettlement(db,harness) {
   if (harness!=='opencode') return null;
   return db.prepare(`UPDATE usage SET status=?,duration=?,input=?,output=?,cache_read=?,cache_write=?,reasoning=?,
     source_total=?,total=?,fields=?,reported=coalesce(?,reported),currency=coalesce(?,currency),
-    grain=?,basis=?,ttft=coalesce(?,ttft),generation_ms=coalesce(?,generation_ms) WHERE id=?`);
+    grain=?,basis=?,ttft=coalesce(?,ttft),generation_ms=coalesce(?,generation_ms),
+    model=coalesce(?,model),provider=coalesce(?,provider),tier=coalesce(?,tier),effort=coalesce(?,effort),
+    at=coalesce(?,at),start=coalesce(?,start) WHERE id=?`);
 }
 
 export function createCodexTurnWriter(db, source) {
@@ -277,7 +305,7 @@ export function createCodexTurnWriter(db, source) {
 }
 
 export function dbStats(db, path) {
-  const span = db.prepare("SELECT min(at) AS first,max(at) AS last,count(*) AS records FROM usage WHERE basis<>'covered_initial_baseline'").get();
+  const span = db.prepare("SELECT min(at) AS first,max(at) AS last,count(*) AS records FROM usage WHERE basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')").get();
   const end = db.prepare('SELECT started,finished,state,detail FROM scans ORDER BY id DESC LIMIT 1').get();
   return { ...span, bytes: statSync(path).size, scan: end ? { ...end, detail: JSON.parse(end.detail) } : null };
 }

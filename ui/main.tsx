@@ -59,6 +59,7 @@ function Drawer({record,zone,filter,close,action,go}:{record:Usage;zone:string;f
     </dl>
     <div className="drawer-section">
       <h3>Token 与字段状态</h3>
+      {record.partial&&<p className="muted">分项不完整 · 非缓存输入 {exact(record.partial.fresh)} · 可见输出 {exact(record.partial.visible)}</p>}
       <dl className="setting-list">
         {Object.entries({total:record.total,input:record.input,cacheRead:record.cache_read,cacheWrite:record.cache_write,
           output:record.output,reasoning:record.reasoning,sourceTotal:record.source_total}).map(([key,value])=><div key={key}>
@@ -67,6 +68,11 @@ function Drawer({record,zone,filter,close,action,go}:{record:Usage;zone:string;f
     </div>
     <div className="drawer-section">
       <h3>计费依据</h3>
+      {record.referenceReason&&<p className="muted">{({
+        identity:'缺少模型或接入渠道',baseline:'首次累计不能按请求估价',no_rate:'参考日期没有有效费率',
+        calendar:'DeepSeek 峰谷日历未覆盖该年份',counters:'缺少计价分项',context:'累计用量缺少单次上下文长度',
+        check_disabled:'请核对停用规则与适用范围',scope:'请核对上下文、档位与缓存写入规则'
+      } as Record<string,string>)[record.referenceReason]}</p>}
       <dl className="setting-list">
         <div><dt>来源报告费用</dt><dd>{record.reported&&record.currency?`${record.currency} ${record.reported}`:'未记录'}</dd></div>
         {(['historical','reference'] as const).map(kind=><div key={kind}><dt>{zh(kind)}</dt>
@@ -114,7 +120,6 @@ function App() {
   const [collapsed,setCollapsed]=useState(false)
   const lastDay=useRef('')
   const preferences=useRef<Config['preferences']|null>(null)
-  const visitedPerformance=useRef(false)
   const refresh=useCallback(async (refreshData=true)=>{
     const next=await invoke<Config>('config')
     preferences.current=next.preferences
@@ -191,18 +196,12 @@ function App() {
     }
   },[refresh])
   const change=useCallback((patch:Partial<Filter>)=>setFilter(f=>({...f,...patch})),[])
-  const openPerformance=useCallback((explicit?:Partial<Filter>)=>{
-    if(visitedPerformance.current)return
-    visitedPerformance.current=true
-    if(!explicit?.preset && filter.preset==='today' && filter.bucketAt==null)change({preset:'30',granularity:'day'})
-  },[filter,change])
   const go=useCallback<Navigate>((next,patch)=>{
     if (next!==page||patch) setStack(rows=>[...rows.slice(-20),{page,filter:globalFilter}])
-    if(next==='performance')openPerformance(patch)
     if(patch)change(patch)
     setPage(next)
     if(next!==page||patch){clearRecord();document.querySelector('main')?.scrollTo(0,0)}
-  },[page,globalFilter,openPerformance,change,clearRecord])
+  },[page,globalFilter,change,clearRecord])
   const back=()=>{
     if(!stack.length)return
     const previous=stack.at(-1)!
@@ -214,7 +213,6 @@ function App() {
   }
   const sidebar=(next:View)=>{
     if(next===page)return
-    if(next==='performance')openPerformance()
     setStack([])
     setPage(next)
     clearRecord()
@@ -252,6 +250,8 @@ function App() {
             {!info.stats.records&&<button onClick={()=>go('settings')}>查看数据源</button>}
           </div>}
           {analysis}
+          {data.boundary>0&&<div className="coverage-note"><Info size={14}/>{exact(data.boundary)} 条累计记录跨越日期边界，未计入当前范围</div>}
+          {data.outside?.records>0&&<div className="coverage-note"><Info size={14}/>未分配至趋势图 · {exact(data.outside.records)} 条 · {exact(data.outside.total)} Token · 无日期、缺少起点或跨越统计区间</div>}
           {data.hasUnknown>0&&<div className="coverage-note"><Info size={14}/>部分记录缺少时间、模型、服务商或总量 · {exact(data.hasUnknown)} / {exact(data.summary.records)} 条</div>}
         </>}
         {page==='rates'&&info&&<RatesPage info={info} action={action} revision={revision}/>}

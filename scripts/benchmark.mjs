@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { cpus, totalmem, platform, arch, release } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import assert from 'node:assert/strict';
+import { seedRates } from '../core/pricing.mjs';
 import { openStore } from '../core/storage.mjs';
 import { configureSource, scan } from '../core/scanner.mjs';
 import { dashboard, records } from '../core/query.mjs';
@@ -15,7 +16,7 @@ export function generateBenchmark(root,count=100000) {
   const fd=openSync(path,'w');
   const base=Date.now()-24*3600000;
   const line=value=>JSON.stringify(value)+'\n';
-  const models=['bench-model-a','bench-model-b','bench-model-c'];
+  const models=['gpt-6.2-sol','gpt-6.3-astra','bench-model-c'];
   try {
     writeSync(fd,line(codexHeader('bench')));
     let fragment='';
@@ -43,13 +44,16 @@ async function benchmark() {
     const repeat=await run(()=>scan(db,{auto:false}));
     appendFileSync(path,line({...response('bench','response-'+i,codexMetrics(1200,80,500,10)),timestamp:new Date().toISOString()}));
     const incremental=await run(()=>scan(db,{auto:false}));
+    seedRates(db);
+    db.exec("UPDATE usage SET duration=1300,ttft=100,generation_ms=1200 WHERE rowid%3=0");
     const filter={preset:'all',zone:'Asia/Shanghai',granularity:'day'};
     const queries={};
-    for (const view of ['overview','usage','models','performance','sessions','cost']) {
+    for (const view of ['overview','usage','models','performance','sessions','cost','cache']) {
       const durations=[];
       for(let n=0;n<3;n++){
         const query=await run(()=>dashboard(db,{...filter,view}));
         assert.equal(query.value.summary.records,100001);
+        if(view==='cost') assert.ok(query.value.coverage.reference>0);
         durations.push(query.ms);
       }
       queries[view]=durations;

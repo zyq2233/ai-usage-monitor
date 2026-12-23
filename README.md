@@ -10,6 +10,12 @@
 
 *截图使用独立账本中的合成数据。* [查看浅色界面与每周活跃时段](docs/images/activity.png)
 
+## 2.4.0 更新
+
+- Codex 重扫识别累计快照的稳定身份。历史重复项核对需要原始证据，升级不会自动清空或重建个人账本。见 [备份与核对](docs/DATA_SOURCES.md#历史重复项核对)。
+- 时间范围切换保持一致，跨时段未分配用量单列。性能摘要可选来源，耗时分布单列长尾。
+- 成本分析可切换模型估值币种。选择付款行的「对比等值」，再指定数据源与订阅覆盖的模型，核对同周期美元参考等值与整笔实付。订阅之外的 API 用量需由用户排除。
+
 ## 开始使用
 
 1. 从 [GitHub Releases](https://github.com/zyq2233/ai-usage-monitor/releases/latest) 下载 Windows x64 安装版 `-setup.exe`，或下载便携 ZIP，解压后运行 **AI Usage Monitor.exe**。两个文件均附有 SHA-256 校验值。目前的 Windows 发行包未签名。

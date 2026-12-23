@@ -14,6 +14,7 @@ function safe(error) {
 async function next() {
   if (running || !jobs.length) return;
   const job = jobs.shift();
+  if(job.shutdown){service.close();parentPort.close();return;}
   running = true;
   const cancelled = job.cancel == null ? () => false : () => Atomics.load(new Int32Array(job.cancel),0) === 1;
   const notify = detail => parentPort.postMessage({ id:job.id, progress:JSON.parse(json(detail)), command:job.command });

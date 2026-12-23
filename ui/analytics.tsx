@@ -1,3 +1,4 @@
+import { Temporal } from '@js-temporal/polyfill'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Download, Search } from 'lucide-react'
 import { Cards, DataTable, Donut, Panel, Plot, GroupLabel, Shares, UsageTrend, TimePlot, groupsColumns, openButton, tokenCards } from './components'
@@ -31,17 +32,23 @@ export function UsagePage(props:PageProps) {
   const {data,filter,go,action,info}=props
   const [group,setGroup]=useState<'time'|'harness'|'model'|'project'>('time')
   const [sort,setSort]=useState({key:'time',direction:'desc'})
-  const [metric,setMetric]=useState<'tokens'|'cache'|'rate'|'requests'>('tokens')
+  const [metric,setMetric]=useState<'tokens'|'cache'|'rate'|'requests'|'input'|'output'>('tokens')
   const trend=data.trends
   const compared=data.previous
   const comparison=useMemo(()=>{
     if (!compared || data.period.start==null) return []
-    const elapsed=(p:number,base:number|null)=>p-(base??0)
-    const points=new Set([...trend.map(r=>elapsed(r.at,data.period.start)),...compared.trends.map(r=>elapsed(r.at,compared.period.start))])
-    const prior=new Map(compared.trends.map(r=>[elapsed(r.at,compared.period.start),r.total]))
-    const current=new Map(trend.map(r=>[elapsed(r.at,data.period.start),r.total]))
-    return [...points].sort((a,b)=>a-b).map(p=>({at:(data.period.start??0)+p,prior:prior.get(p)??null,total:current.get(p)??null}))
-  },[compared,data.period.start,trend])
+    const zoned=(at:number)=>Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO(filter.zone)
+    const days=zoned(compared.period.start!).toPlainDate().until(zoned(data.period.start).toPlainDate()).days
+    const prior=new Map<number,bigint>()
+    for(const row of compared.trends) {
+      if(row.total==null) continue
+      const key=zoned(row.at).add({days}).epochMilliseconds
+      prior.set(key,(prior.get(key)??0n)+BigInt(row.total))
+    }
+    const current=new Map(trend.map(r=>[r.at,r.total]))
+    return [...new Set([...current.keys(),...prior.keys()])].sort((a,b)=>a-b)
+      .map(at=>({at,prior:prior.get(at)?.toString()??null,total:current.get(at)??null}))
+  },[compared,data.period.start,trend,filter.zone])
   let rows: Group[]=group==='time'?data.trends.map(row=>({...row,key:String(row.at),label:timeLabel(row.at,filter.zone)})):data.groups[group]
   rows=[...rows].sort((a,b)=>{
     if(sort.key==='time')return (sort.direction==='asc'?1:-1)*(Number(a.key)-Number(b.key))
@@ -59,10 +66,10 @@ export function UsagePage(props:PageProps) {
       {label:'请求级记录',value:exact(data.summary.requests),note:`另有 ${data.summary.turns} 条轮次`}]}/>
     <div className="grid wide-left">
       <Panel title="Token 使用趋势" actions={<select aria-label="统计指标" value={metric} onChange={e=>setMetric(e.target.value as typeof metric)}>
-        <option value="tokens">Token 用量</option><option value="cache">缓存读写</option><option value="rate">缓存命中率</option><option value="requests">请求级记录</option></select>}>
+        <option value="tokens">Token 用量</option><option value="input">输入</option><option value="output">输出</option><option value="cache">缓存读写</option><option value="rate">缓存命中率</option><option value="requests">请求级记录</option></select>}>
         <UsageTrend rows={trend} filter={filter} kind={metric} height={205} zoom onPick={bucketAt=>go('records',{bucketAt})}/>
       </Panel>
-      <Panel title="同期比较" actions={<span className="muted">{compared?'相同时间长度':'选择有限日期范围'}</span>}>
+      <Panel title="同期比较" actions={<span className="muted">{compared?filter.preset==='today'?'较昨日同时段':'相同日历跨度':'选择有限日期范围'}</span>}>
         <TimePlot rows={comparison} filter={filter} series={[
           {name:'本期',values:comparison.map(r=>r.total),area:true},{name:'前期',values:comparison.map(r=>r.prior),dashed:true}]} height={205}/>
       </Panel>
@@ -94,7 +101,8 @@ export function ModelsPage({data,info,filter,change,go}:PageProps) {
   })
   return <>
     <Cards cards={[{label:'已记录模型',value:exact(data.modelCount),note:'按服务商与完整 ID'},
-      ...tokenCards(data.summary,info.preferences.tokenUnit==='compact',()=>go('usage')),
+      {label:'首位模型占比',value:Number(data.summary.total)>0?percent(100*Number(data.groups.model[0]?.total)/Number(data.summary.total)):'—',note:data.groups.model[0]?.label??'—'},
+      {label:'推理输出',value:exact(data.summary.reasoning),note:'已包含于总输出'},
       {label:'输出量占比',value:percent(data.summary.outputRate),note:'有输入和输出的样本'}]}/>
     <div className="grid model-trends">
       <Panel className="ranking-table" title="模型使用排行" actions={<select aria-label="模型排行维度" value={dimension} onChange={e=>setDimension(e.target.value as typeof dimension)}>
@@ -121,7 +129,8 @@ export function ModelsPage({data,info,filter,change,go}:PageProps) {
 export function CachePage(props:PageProps) {
   const {data,filter,change,go}=props
   const m=data.summary
-  const savings=data.money.filter(row=>row.kind==='referenceSavings')
+  const [series,setSeries]=useState<'cache'|'read'|'write'>('cache')
+  const savings=data.money.filter(row=>row.kind==='referenceSavings'&&row.currency==='USD')
   return <>
     <Cards cards={[
       {label:'加权缓存命中率',value:percent(m.cacheRate),note:`${m.cacheSamples} / ${m.records} 条有效记录`},
@@ -132,7 +141,8 @@ export function CachePage(props:PageProps) {
     ]}/>
     <div className="grid wide-left">
       <Panel title="缓存命中率趋势"><UsageTrend rows={data.trends} filter={filter} kind="rate" height={200} zoom/></Panel>
-      <Panel title="缓存读写量趋势"><UsageTrend rows={data.trends} filter={filter} kind="cache" height={200}/></Panel>
+      <Panel title="缓存读写量趋势" actions={<select value={series} aria-label="缓存读写" onChange={e=>setSeries(e.target.value as typeof series)}>
+        <option value="cache">缓存读写</option><option value="read">缓存读取</option><option value="write">缓存写入</option></select>}><UsageTrend rows={data.trends} filter={filter} kind={series} height={200}/></Panel>
     </div>
     <div className="grid three">
       <Panel className="ranking-table" title="各模型缓存效率"><DataTable rows={data.groups.model.slice(0,7)} columns={[
@@ -165,6 +175,13 @@ export function SessionsPage(props:PageProps) {
   const settings=JSON.stringify({...filter,sessionSearch:search,sessionOrder:order,sessionPage:page})
   const rows=list?.rows??[]
   const active=rows.find(r=>r.key===selected)??data.groups.session.find(r=>r.key===selected)
+  useEffect(()=>{
+    if(!active && rows.length && window.innerWidth>=1100)setSelected(rows[0].key)
+  },[active,rows])
+  const related=(id:string)=>{
+    if(rows.some(r=>r.key===id)||data.groups.session.some(r=>r.key===id))setSelected(id)
+    else go('sessions',{session:id})
+  }
   const scoped={...filter,session:active?.key}
   const scope=JSON.stringify(scoped)
   useEffect(()=>{
@@ -191,7 +208,7 @@ export function SessionsPage(props:PageProps) {
       {label:'已成功请求',value:exact(data.summary.complete),note:'仅请求级且状态明确'},
     ]}/>
     <div className="grid">
-      <Panel className="ranking-table" title="项目用量排行">
+      <Panel className="ranking-table" title="项目用量排行" actions={<span className="muted">选择项目可设置本地别名</span>}>
         <DataTable rows={data.groups.project.slice(0,6)} columns={groupsColumns} rowKey={r=>r.key} onPick={r=>{setSelected(null);setPage(0);change({project:r.key})}}/>
         {filter.project&&filter.project!=='unknown'&&<form className="panel-body inline-form" onSubmit={event=>{
           event.preventDefault()
@@ -227,8 +244,8 @@ export function SessionsPage(props:PageProps) {
       <Panel title="父子与分叉关系">
         {active?<div className="panel-body relationship">
           <span>{active.relation==='subagent'?'子代理':active.relation==='fork'?'分叉会话':'会话'}</span>
-          {active.parent && <button onClick={()=>go('records',{session:active.parent})}>父会话 {active.parent.slice(0,8)}</button>}
-          {(active.children??[]).map(id=><button key={id} onClick={()=>go('records',{session:id})}>子会话 {id.slice(0,8)}</button>)}
+          {active.parent && <button onClick={()=>related(active.parent!)}>父会话 {active.parent.slice(0,8)}</button>}
+          {(active.children??[]).map(id=><button key={id} onClick={()=>related(id)}>子会话 {id.slice(0,8)}</button>)}
           {!active.parent&&!active.children?.length&&<span className="muted">来源未记录可识别的父子关系</span>}
         </div>:<div className="table-blank">选择要查看关系的会话</div>}
       </Panel>
@@ -262,7 +279,7 @@ export function RecordsPage(props:PageProps) {
       <button onClick={()=>void action('export',{format:'json',filter})}><Download size={14}/>JSON</button>
       <button onClick={()=>void action('export',{format:'csv',filter})}><Download size={14}/>CSV</button></>}>
       {state.loading&&<div className="thin-progress"/>}{state.error&&<div className="inline-error">{state.error}</div>}
-      <DataTable key={page} rows={result?.rows??[]} columns={recordColumns(filter.zone)} rowKey={r=>r.id} onPick={detail} sort={sort}
+      <DataTable key={page} rows={result?.rows??[]} columns={[...recordColumns(filter.zone),{key:'reference',label:'参考 API 等价值',numeric:true,cell:r=>r.reference.map(v=>moneyLabel(v)).join(' · ')||'—'}]} rowKey={r=>r.id} onPick={detail} sort={sort}
         onSort={key=>{setSort({key,direction:sort.key===key&&sort.direction==='desc'?'asc':'desc'});setCurrent({index:0,key:filterKey})}}/>
       <div className="pager"><span>{exact(result?.total??0)} 条 · 第 {Math.min(page+1,pageCount)} / {pageCount} 页</span>
         {pageCount>2&&<form className="page-jump" onSubmit={e=>{

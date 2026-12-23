@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session } =
 const { Worker } = require('node:worker_threads');
 const { join, resolve, isAbsolute } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { mkdirSync, statSync, readFileSync, writeFileSync } = require('node:fs');
+const { openSync,closeSync,readSync,lstatSync,renameSync,existsSync,unlinkSync,mkdirSync, statSync, readFileSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 app.setAppUserModelId('local.aiusagemonitor.desktop');
 
@@ -31,7 +31,20 @@ const pages = {
   'zh-CN':join(__dirname,'../dist/index.html'),
   'en-US':join(__dirname,'../dist/en/index.html'),
 };
-const pageURLs = new Set(Object.values(pages).map(file=>pathToFileURL(file).href));
+const pageURL=url=>process.platform==='win32'?url.replace(/^file:\/\/\/[a-z]:/,drive=>drive.slice(0,-2)+drive.slice(-2).toUpperCase()):url;
+const pageURLs = new Set(Object.values(pages).map(file=>pageURL(pathToFileURL(file).href)));
+let closing=false,closed=false;
+const restarts=[];
+function restart(client) {
+  if(closing || client!==reader && client!==collector) return;
+  const now=Date.now();
+  while(restarts.length && restarts[0]<now-60000) restarts.shift();
+  if(restarts.length<2) {
+    restarts.push(now);
+    if(client===reader) reader=createClient(); else collector=createClient();
+  }
+  send('usage:event',{type:'error',command:'worker',code:'worker_unavailable'});
+}
 const readCommands = new Set(['config','dashboard','records','record','sessionList','turnPage','diagnostic','recentScans','issues','rates','pricePreview',
   'calculate','historyPreview','readView','currencies']);
 const writeCommands = new Set(['source','toggleSource','preferences','priceSave','payment','paymentEdit','paymentDelete','historyDelete','rename','lastView']);
@@ -52,23 +65,32 @@ function createClient() {
     else entry.resolve(message.result);
   });
   function fail() {
+    if(failed)return;
     failed = true;
     for (const request of requests.values()) request.reject(new Error('worker_unavailable'));
     requests.clear();
+    restart(client);
   }
   worker.on('error',fail);
   worker.on('exit',fail);
-  return {
+  const client={
     call(command,input,cancel) {
-      if (failed) return Promise.reject(new Error('worker_unavailable'));
+      if (failed||closing) return Promise.reject(new Error('worker_unavailable'));
       return new Promise((resolve,reject) => {
         const id = ++next;
         requests.set(id,{resolve,reject});
         worker.postMessage({id,command,input,cancel});
       });
     },
-    close() { return worker.terminate(); },
+    close() {
+      if(failed) return Promise.resolve();
+      return new Promise(resolve=>{
+        worker.once('exit',resolve);
+        worker.postMessage({shutdown:true});
+      });
+    },
   };
+  return client;
 }
 
 function planRefresh(prefs) {
@@ -200,18 +222,43 @@ async function pick(command, input = {}) {
   if (!['csv','json','sqlite'].includes(format)) throw new Error('invalid_export_format');
   const choice = await dialog.showSaveDialog(window,{defaultPath:`AI-Usage-${command}-${Date.now()}.${format}`,filters:filters(format)});
   if (choice.canceled || !choice.filePath) return null;
-  if (command === 'priceExport') {
-    const rates = await reader.call('exportRates');
-    writeFileSync(choice.filePath,JSON.stringify(rates,null,2),{flag:'wx'});
-    return {saved:true};
+  const target=choice.filePath;
+  const replace=existsSync(target);
+  const signature=()=>{
+    const s=lstatSync(target);
+    if(!s.isFile() || !target.toLowerCase().endsWith('.'+format) || command==='backup') throw new Error('destination_exists');
+    // Never overwrite a ledger, a source log or an unrelated user document.
+    const fd=openSync(target,'r');
+    const head=Buffer.alloc(200);
+    try { readSync(fd,head); } finally { closeSync(fd); }
+    const prefix=command==='priceExport'?'{\n  "schema": "ai-usage-monitor-rates-v2"':
+      format==='csv'?'\uFEFFmetadata,id,harness,source,file,session,':'{"metadata":{"schema":"ai-usage-monitor-export-v2"';
+    if(!head.toString().startsWith(prefix)) throw new Error('destination_exists');
+    return [s.dev,s.ino,s.size,s.mtimeMs].join('/');
+  };
+  const original=replace?signature():null;
+  const output=replace?target+'.'+randomUUID()+'.tmp':target;
+  try {
+    let result;
+    if (command === 'priceExport') {
+      const rates = await reader.call('exportRates');
+      writeFileSync(output,JSON.stringify(rates,null,2),{flag:'wx'});
+      result={saved:true};
+    } else result=await managed(command,{...input,path:output});
+    if(replace) {
+      if(signature()!==original) throw new Error('destination_exists');
+      renameSync(output,target);
+    }
+    return result;
+  } finally {
+    if(replace && existsSync(output)) unlinkSync(output);
   }
-  return managed(command,{...input,path:choice.filePath});
 }
 
 function setupIpc() {
   ipcMain.handle('usage:invoke',async (event,command,input) => {
     if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
-        !pageURLs.has(event.senderFrame.url.split(/[?#]/)[0])) throw new Error('invalid_ipc_sender');
+        !pageURLs.has(pageURL(event.senderFrame.url.split(/[?#]/)[0]))) throw new Error('invalid_ipc_sender');
     if (readCommands.has(command)) return reader.call(command,input);
     if (writeCommands.has(command)) {
       if (busyMaintenance) throw new Error('maintenance_in_progress');
@@ -261,21 +308,27 @@ async function open() {
   setupIpc();
   await window.loadFile(pages[language]);
   planRefresh(boot.preferences);
-  if (boot.preferences.startup) void scanNow().then(()=>{
-    if (!test && !boot.lastTimingBackfill && boot.sources.some(s=>s.harness==='codex' && s.enabled))
+  if (boot.preferences.startup) void scanNow().then(async()=>{
+    if (!test && !boot.lastTimingBackfill && (await reader.call('config')).sources.some(s=>s.harness==='codex' && s.enabled))
       return managed('timingBackfill',{});
   }).catch(()=>{});
 }
 
-app.whenReady().then(open).catch(error=>{
+const primary=app.requestSingleInstanceLock();
+if(!primary) app.exit(0);
+app.on('second-instance',()=>{if(window&&!window.isDestroyed()){window.restore();window.show();window.focus();}});
+if(primary) app.whenReady().then(open).catch(error=>{
   const code = /^[a-z][a-z_]{1,60}$/.test(error?.message ?? '') ? error.message : 'startup_failed';
   process.stderr.write(code+'\n');
   app.exit(1);
 });
 app.on('window-all-closed',()=>app.quit());
-app.on('before-quit',()=> {
+app.on('before-quit',event=> {
+  if(closed)return;
+  event.preventDefault();
+  if(closing)return;
+  closing=true;
   clearInterval(timer);
   if (runningScan) Atomics.store(new Int32Array(runningScan.cancel),0,1);
-  void reader?.close();
-  void collector?.close();
+  void Promise.allSettled([reader?.close(),collector?.close()]).then(()=>{closed=true;app.quit();});
 });

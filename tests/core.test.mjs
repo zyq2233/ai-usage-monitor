@@ -1,3 +1,4 @@
+import { openCodeLegacy } from '../core/opencode.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -438,7 +439,7 @@ test('2.0.1 · JPY create, edit and confirmed delete leave other payments and US
   assert.deepEqual(view().payments.map(row=>row.id),[other]);
   assert.deepEqual(view().summary,usage);
   assert.equal(view().money.find(row=>row.kind==='historical'&&row.currency==='USD').amount,'1.2');
-  assert.ok(!view().money.some(row=>row.kind==='historical'&&row.currency==='EUR'));
+  assert.equal(view().money.find(row=>row.kind==='historical'&&row.currency==='EUR').amount,'1.2');
 });
 
 test('2.0.1 · Codex backfill is isolated, idempotent and compares only matching turn IDs',async t=>{
@@ -610,6 +611,8 @@ test('GPT-6.3 Astra · older ledgers and restored backups get the two missing re
   const at=Date.parse('2026-12-13T12:00:00Z');
   const price=overrides=>estimates(index,{...request,...overrides},'reference',at);
   assert.equal(price({})[0].amount,'1.456');
+  assert.equal(price({provider:'custom'})[0].amount,'1.456');
+  assert.equal(price({provider:'custom',input:272001n})[0].amount,'2.892016');
   assert.equal(price({input:272001n,tier:'default'})[0].amount,'2.892016');
   assert.deepEqual(price({model:model+'-other'}),[]);
   assert.deepEqual(price({provider:'other'}),[]);
@@ -855,4 +858,113 @@ test('Pricing keeps sub-unit precision through calculation, budget, dashboard an
   assert.equal(data.money.find(r=>r.kind==='historicalSavings').amount,'-'+unit+'4');
   assert.equal(data.costBuckets.find(r=>r.kind==='historical/cacheRead').amount,unit+'6');
   assert.equal(records(db,all).rows[0].historical[0].amount,unit+'4');
+});
+
+test('Codex counters distinguish a missing snapshot from a second equal usage request',async t=>{
+  for(const [base,total,last] of [[100,550,250],[0,400,200]]) {
+    const {db,paths}=setup(t);
+    const m=codexMetrics;
+    write(codexLog(paths.codex),jsonl([codexHeader(),codexModel(),snapshot(m(base),m(base)),
+      response('codex-fixture','a',m(200),m(base+200)),snapshot(m(total),m(last))]));
+    configureSource(db,'codex',paths.codex);
+    await scanLocal(db);
+    assert.equal(dashboard(db,all).summary.total,BigInt(total));
+  }
+});
+
+test('Codex identity survives shifted ordinals, deletion and independent equal usage',async t=>{
+  const {db,paths}=setup(t), file=codexLog(paths.codex);
+  configureSource(db,'codex',paths.codex);
+  const m=codexMetrics;
+  const events=[snapshot(m(100),m(100)),snapshot(m(200),m(100))];
+  const log=n=>jsonl([codexHeader(),codexModel(),...Array(n).fill({type:'event_msg',payload:{type:'other'}}),...events]);
+  write(file,log(0));
+  await scanLocal(db);
+  write(file,log(1));
+  await scanLocal(db);
+  assert.equal(dashboard(db,all).summary.total,200n);
+  const p=previewDeletion(db,all);
+  deleteHistory(db,all,p.fingerprint);
+  write(file,log(2));
+  assert.equal((await scanLocal(db)).inserted,0);
+});
+
+test('Snapshot upgraded to response uses its precise timestamp, not interval membership',async t=>{
+  const {db,paths}=setup(t), m=codexMetrics;
+  const at='2026-08-16T07:00:00.000Z';
+  write(codexLog(paths.codex),jsonl([codexHeader(),codexModel(),snapshot(m(0),m(0)),
+    snapshot(m(200),m(200),at),{...response('codex-fixture','r',m(200),m(200)),timestamp:at}]));
+  configureSource(db,'codex',paths.codex);
+  await scanLocal(db);
+  const v=dashboard(db,{...all,preset:'custom',from:'2026-08-16',to:'2026-08-16'});
+  assert.equal(v.trends[0].total,200n);
+  assert.equal(records(db,all).rows[0].fields.input,'observed');
+});
+
+test('Partial OpenCode evidence stays visible without inventing zero components',t=>{
+  const {db}=setup(t);
+  const writer=createWriter(db,{id:'x',harness:'opencode'},'f');
+  const row=(id,tokens)=>openCodeLegacy({role:'assistant',id,sessionID:'s',tokens,cost:null},1,writer);
+  row('1',{input:100,output:50});
+  row('2',{input:100,output:50,cache:{read:20},total:170});
+  const rows=records(db,all).rows;
+  assert.equal(rows.length,2);
+  assert.equal(rows.find(r=>r.total==null).partial.fresh,'100');
+  const x=rows.find(r=>r.total===170n);
+  assert.equal(x.fields.reasoning,'derived');
+  assert.equal(x.cache_write,0n);
+  assert.equal(x.currency,null);
+});
+
+test('DSH later fork boundary invalidates only proven inherited settlements',async t=>{
+  const {db,paths}=setup(t);
+  const f=join(paths.dsh,'sessions','active','session.v4.jsonl');
+  const end=seq=>({type:'session/end-seed',seq,time:EPOCH,data:{inherited:true}});
+  const req=(seq,n)=>dshRequest(seq,{inputTokens:n,outputTokens:0,totalTokens:n});
+  write(f,jsonl([dshHeader('seed',{isSeeded:true}),dshRoute]));
+  configureSource(db,'dsh',paths.dsh);
+  await scanLocal(db);
+  append(f,end(2)); append(f,req(3,120));
+  await scanLocal(db);
+  append(f,end(4)); append(f,req(5,55));
+  await scanLocal(db);
+  assert.equal(dashboard(db,all).summary.total,55n);
+  assert.equal(only(db,'dsh').n,2n);
+});
+
+test('Antigravity metadata, throughput, family and hourly boundaries',t=>{
+  const {db}=setup(t), writer=createWriter(db,{id:'x',harness:'antigravity'},'f');
+  const raw={session:'s',key:'a',identities:['a'],grain:'request',schema:'example',basis:'gen_metadata',model:'model-code:1532',
+    provider:'provider-code:24',tokens:{input:10,output:50,reasoning:50},generationMs:100};
+  writer.row(raw);
+  assert.equal(dashboard(db,{...all,view:'models'}).groups.family[0].key,'Gemini');
+  writer.row({...raw,basis:'steps',model:'gemini-4-neon',at:EPOCH});
+  assert.equal(records(db,all).rows[0].model,'gemini-4-neon');
+  assert.equal(dashboard(db,{...all,view:'performance'}).performance.throughput.n,0);
+  assert.equal(bucketer({granularity:'hour'},'Asia/Kolkata')(Date.parse('2026-08-15T10:15:00+05:30')),Date.parse('2026-08-15T10:00:00+05:30'));
+});
+
+test('Boundaries and tail bins remain visible without mixing tools or dropping samples', t=>{
+  const {db}=setup(t);
+  const w=createWriter(db,{id:'demo',harness:'opencode'},'f');
+  for(let i=1;i<=100;i++)w.row({key:'r'+i,at:EPOCH,grain:'request',basis:'demo',schema:'demo',session:'s',
+    duration:i===100?50000000:i,tokens:{input:30,output:2}});
+  createWriter(db,{id:'other',harness:'codex'},'f').row({key:'cum',session:'s',at:EPOCH,start:EPOCH-86400000,
+    grain:'session_delta',basis:'cumulative_advance',timeBasis:'cumulative_interval',schema:'demo',tokens:{input:51,output:4}});
+  const d=dashboard(db,all);
+  assert.equal(d.outside.total,55n);
+  assert.equal(d.trends[0].total+d.outside.total,d.summary.total);
+  assert.equal(d.byTool.opencode.request.n,100);
+  assert.equal(d.byTool.codex.request.n,0);
+  assert.equal(d.performance.request.bands.reduce((n,b)=>n+b.n,0),100);
+  assert.equal(d.performance.request.bands.at(-1).n,6);
+  assert.equal(dashboard(db,{...all,preset:'custom',from:'2026-08-15',to:'2026-08-15'}).boundary,1);
+});
+
+test('A reset can repeat identical counters within one timestamp without losing usage',async t=>{
+  const {db,paths}=setup(t);
+  write(codexLog(paths.codex),jsonl([codexHeader(),codexModel(),...[0,100,0,100].map(x=>snapshot(codexMetrics(x),codexMetrics(x)))]));
+  configureSource(db,'codex',paths.codex);
+  await scanLocal(db);
+  assert.equal(dashboard(db,all).summary.total,200n);
 });

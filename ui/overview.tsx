@@ -19,14 +19,14 @@ function Sparkline({values}:{values:(number|string|null)[]}) {
 
 function OverviewKpis({data,info,go}:PageProps) {
   const {summary:s,trends}=data
-  const money=data.money.find(m=>m.kind==='reference')
+  const money=data.money.find(m=>m.kind==='reference'&&m.currency==='USD')
   const compact=info.preferences.tokenUnit==='compact'
   const items=[
     {label:'输入 Token',value:token(s.input,compact),exact:exact(s.input),values:trends.map(r=>r.input),go:()=>go('usage')},
     {label:'输出 Token',value:token(s.output,compact),exact:exact(s.output),values:trends.map(r=>r.output),go:()=>go('usage')},
     {label:'缓存命中率',value:percent(s.cacheRate),exact:`${exact(s.cacheSamples)} 条命中率样本`,values:trends.map(r=>r.cacheRate),go:()=>go('cache')},
-    {label:'参考 API 等价值',value:shortMoney(money),exact:moneyLabel(money)+' · '+exact(data.coverage.reference)+' / '+exact(s.records),
-      values:data.moneyTrend.map(r=>r.values.find(v=>v.kind==='reference')?.amount??null),go:()=>go('cost')},
+    {label:'参考 API 等价值',value:shortMoney(money),exact:moneyLabel(money)+' · '+exact(money?.records??0)+' / '+exact(s.records),
+      values:data.moneyTrend.map(r=>r.values.find(v=>v.kind==='reference'&&v.currency==='USD')?.amount??null),go:()=>go('cost')},
   ]
   return <div className="kpis">{items.map(item=><button key={item.label} onClick={item.go} title={item.exact}>
     <div><span>{item.label}</span><strong className={item.value.length>13?'long':''}>{item.value}</strong></div><Sparkline values={item.values}/>
@@ -46,7 +46,7 @@ function OverviewTrend({data,filter,info,go}:PageProps) {
       <button key={key} className={field===key?'active':''} aria-pressed={field===key} onClick={()=>setField(key)}>{label}</button>)}</div>}>
     <div className="lead-amount">
       <button title={exact(total)} onClick={()=>go('usage')} className={value.length>14?'smaller':''}>{value}</button><span>Token</span>
-      {diff!=null&&<span className="delta" title={'前期 '+exact(last)+' Token'}><b>{diff>0?'↗ ':diff<0?'↘ ':''}{Math.abs(diff).toFixed(1)}%</b> 较前期</span>}
+      {diff!=null&&<span className="delta" title={'前期 '+exact(last)+' Token'}><b>{diff>0?'↗ ':diff<0?'↘ ':''}{Math.abs(diff).toFixed(1)}%</b> {filter.preset==='today'?'较昨日同时段':'较前期'}</span>}
     </div>
     <TimePlot hero zoom={rows.length>60} rows={rows} filter={filter} series={series} height={225}
       onPick={index=>go('records',{bucketAt:rows[index].at})}/>
@@ -102,8 +102,11 @@ function Rankings({data,go}:PageProps) {
   </Panel>
 }
 
-function PerformanceSummary({data,go,filter}:PageProps) {
-  const perf=data.performance
+function PerformanceSummary({data,go,filter,info}:PageProps) {
+  const [picked,pick]=useState('')
+  const tools=Object.keys(data.byTool).filter(id=>Object.values(data.byTool[id]).some(sample=>sample.n)).sort()
+  const tool=tools.includes(picked)?picked:tools[0]
+  const perf=data.byTool[tool]??data.performance
   const options=([
     {id:'codex',label:'Codex 轮次',metrics:codexMetrics},
     {id:'request',label:'请求级',metrics:requestMetrics},
@@ -114,7 +117,9 @@ function PerformanceSummary({data,go,filter}:PageProps) {
   if(!current)return <Panel title="性能摘要" actions={openButton('查看性能',()=>go('performance',{preset:filter.preset}))}>
     <div className="table-blank">当前用量记录没有可用的计时字段</div></Panel>
   const {id:level,metrics:keys}=current
-  return <Panel title="性能摘要" className="perf-summary" actions={openButton('查看性能',()=>go('performance',{preset:filter.preset}))}>
+  return <Panel title="性能摘要" className="perf-summary" actions={<>
+      {tool&&<select aria-label="性能摘要来源" value={tool} onChange={e=>pick(e.target.value)}>{tools.map(id=><option key={id} value={id}>{info.harnesses[id]}</option>)}</select>}
+      {openButton('查看性能',()=>go('performance',{preset:filter.preset,harness:tool??filter.harness}))}</>}>
     <div className="sub-tabs">{options.map(({id,label})=><button key={id} className={level===id?'active':''}
       onClick={()=>setLevel(id)}>{label}</button>)}</div>
     <DataTable rows={keys.map((key,i)=>({key,sample:perf[key],label:['耗时','首 Token','输出 TPS'][i]}))}

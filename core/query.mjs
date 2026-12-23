@@ -1,6 +1,6 @@
 import { closeSync, openSync, unlinkSync, writeSync } from 'node:fs';
 import { addDecimal, decimal, decimalText, HARNESS, json } from './model.mjs';
-import { usdEstimates, usdAmounts, priceIndex, referenceIdentity, eligiblePriceModels } from './pricing.mjs';
+import { referenceGap, estimates, estimateAmounts, priceIndex, referenceIdentity, eligiblePriceModels } from './pricing.mjs';
 import { bucketInterval, bucketer, dateKeyAt, localWeekHours, previousRange, range } from './time.mjs';
 import { bigRows, bigStatement, getSetting } from './storage.mjs';
 import { paymentExchange } from './exchange-rates.mjs';
@@ -41,7 +41,7 @@ const groupsForView = {
 
 export function selected(input = {}, period = range(input), forDeletion = false) {
   const clauses = [], params = [];
-  if (!forDeletion) clauses.push("basis<>'covered_initial_baseline'");
+  if (!forDeletion) clauses.push("basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')");
   const equals = (clause, value) => { clauses.push(clause); params.push(value); };
   if (period.start != null) {
     equals('at>=?',period.start);
@@ -93,8 +93,10 @@ const aggFields = `at,start,time_basis,session,project,harness,grain,status,prov
 function rowDetails(row,index,referenceAt) {
   const out = { ...row, at:toNum(row.at), start:toNum(row.start), loc:toNum(row.loc),
     duration:toNum(row.duration), ttft:toNum(row.ttft), generation_ms:toNum(row.generation_ms), fields:JSON.parse(row.fields),
-    historical:usdEstimates(index,row,'historical'), reference:usdEstimates(index,row,'reference',referenceAt),
+    historical:estimates(index,row,'historical'), reference:estimates(index,row,'reference',referenceAt),
   };
+  if(!out.reference.length) out.referenceReason=referenceGap(index,row,referenceAt);
+  if(out.fields?.partial) { out.partial=out.fields.partial; delete out.fields.partial; }
   return out;
 }
 
@@ -131,7 +133,7 @@ export function records(db,input = {}) {
 
 export function isValued(index,row,kind,referenceAt,currency) {
   if (kind==='reported') return row.reported!=null && row.currency && (!currency || row.currency===currency);
-  return usdAmounts(index,row,kind,referenceAt).some(estimate=>!currency || estimate.currency===currency);
+  return estimateAmounts(index,row,kind,referenceAt).some(estimate=>!currency || estimate.currency===currency);
 }
 
 function metric(row) {
@@ -207,11 +209,11 @@ function balance(totals,kind,currency,amount) {
 }
 const finishBalance = totals => Object.values(totals).map(({value,...rest})=>({...rest,amount:decimalText(value)}));
 
-function valueRow(index,row,referenceAt) {
+function valueRow(index,row,referenceAt,kinds) {
   const result = [];
   if (row.reported != null && row.currency) result.push({kind:'reported',currency:row.currency,amount:decimal(row.reported)});
-  for (const kind of ['historical','reference']) {
-    for (const v of usdAmounts(index,row,kind,referenceAt)) {
+  for (const kind of kinds) {
+    for (const v of estimateAmounts(index,row,kind,referenceAt)) {
       result.push({kind,...v});
       if (v.savings != null) result.push({kind:kind+'Savings',currency:v.currency,amount:v.savings});
     }
@@ -224,13 +226,13 @@ function describe(sample,total,span) {
   const coverage={first:span?.first??null,last:span?.last??null};
   if (!n) return {n:0,missing:total,mean:null,p50:null,p95:null,bands:[],...coverage};
   sample.sort((a,b)=>a-b);
-  const max = sample[n-1];
-  const step = max ? Math.ceil(max/10) : 1;
+  const cutoff=sample[Math.ceil(n*.95)-1];
+  const step=cutoff>0 ? cutoff/9 : 1;
   const bands = Array(10).fill(0);
   let sum = 0;
-  for (const value of sample) { sum += value; bands[Math.min(9,Math.floor(value/step))]++; }
+  for (const value of sample) { sum += value; bands[value>=9*step?9:Math.min(8,Math.floor(value/step))]++; }
   return {n,missing:total-n,mean:sum/n,p50:sample[Math.ceil(n*.5)-1],p95:sample[Math.ceil(n*.95)-1],
-    bands:bands.map((n,i)=>({start:i*step,end:(i+1)*step,n})),...coverage};
+    bands:bands.map((n,i)=>({start:i*step,end:i===9?null:(i+1)*step,n})),...coverage};
 }
 
 function perfContainer() {
@@ -256,8 +258,8 @@ function performance(target,row) {
     if (row.basis !== 'message_usage') addSample(target,'request',row.duration,row.at);
     addSample(target,'ttft',row.ttft,row.at);
     // A step's first visible token can follow a long reasoning phase.
-    const output=row.output!=null && row.harness==='antigravity' ? row.output-(row.reasoning??0n) : row.output;
-    if (row.generation_ms > 0n && output != null) addSample(target,'throughput',Number(output)*1000/Number(row.generation_ms),row.at);
+    const output=row.output!=null && row.harness==='antigravity' ? (row.reasoning==null?null:row.output-row.reasoning) : row.output;
+    if (row.generation_ms > 0n && output != null && (row.harness!=='antigravity'||output>0n)) addSample(target,'throughput',Number(output)*1000/Number(row.generation_ms),row.at);
   }
   if (row.grain === 'turn') {
     target.turns++;
@@ -364,8 +366,18 @@ export function dashboard(db,input = {},progress = null) {
   const wantsPerf = ['overview','performance'].includes(detail);
   const drilled = ['historical','reference','reported'].includes(input.unpriced);
   const index = wantsCost || drilled ? priceIndex(db) : null;
+  const referenceAt=input.referenceAt??Date.now();
+  const costKinds=index&&![...index.keys()].some(k=>k.startsWith('["historical",')) ? ['reference'] : ['historical','reference'];
   const eligibleModels = wantsCost ? eligiblePriceModels(index) : null;
   const sharedModels=new Map();
+  let boundary=0;
+  if(period.start!=null && !drilled && input.bucketAt==null && ['overview','usage'].includes(detail)) {
+    const all=selected({...input,preset:'all'});
+    boundary=db.prepare('SELECT count(*) AS n FROM usage'+withClause(all.sql,
+      "time_basis='cumulative_interval' AND start IS NOT NULL AND at>=? AND start<? AND (start<? OR at>=?)"))
+      .get(...all.params,period.start,period.end,period.start,period.end).n;
+  }
+  const outside=metric();
   const summary = metric(), baskets = {}, labels = new Map(), trend = new Map(), money = balanced();
   const costBuckets = balanced();
   const moneyTrend = new Map(), moneyGroups = {}, perf = perfContainer(), perfTrend = new Map();
@@ -402,7 +414,12 @@ export function dashboard(db,input = {},progress = null) {
   let priced = 0, reference = 0, reported = 0, hasUnknown = 0;
   let seen=0;
   const codexTurns=[], turnTPSReasons={};
+  const byTool=new Map();
   const addPerformance=(row,time,model)=>{
+    if(detail==='overview') {
+      if(!byTool.has(row.harness)) byTool.set(row.harness,perfContainer());
+      performance(byTool.get(row.harness),row);
+    }
     performance(perf,row);
     if (detail !== 'performance') return;
     const timeGroup = perfTrend.get(time) ?? perfContainer();
@@ -427,13 +444,14 @@ export function dashboard(db,input = {},progress = null) {
     if (sessions.size && !labels.has(row.session)) labels.set(row.session,sessionLabel(row.session,sessions.get(row.session)?.alias,en));
     if (row.project && projects.size && !labels.has(project)) labels.set(project,projectLabel(project,projects.get(project),en));
     if (row.harness && !labels.has(row.harness)) labels.set(row.harness,HARNESS[row.harness] ?? row.harness);
+    if(time==null) add(outside,row);
     add(summary,row);
     grouped(trend,time,row);
     if (aggregate) hasUnknown+=Number(row.coverage_missing);
     else if (row.total == null || row.model == null || row.provider == null || row.at == null) hasUnknown++;
     const slot = detail==='usage' ? aggregate?row.local_hour:hours(at) : null;
     if (slot && row.total!=null) activity.set(slot,(activity.get(slot)??0n)+row.total);
-    const groupKeys = {harness:row.harness, model, provider:detail==='models'?providerLabel(row.provider,row.model,en):row.provider, family:detail==='models'?familyOf(row.model,en):null, project,
+    const groupKeys = {harness:row.harness, model, provider:detail==='models'?providerLabel(row.provider,row.model,en):row.provider, family:detail==='models'?familyOf(referenceIdentity(row.provider,row.model).model,en):null, project,
       session:row.session, status:row.status, hour:slot?.slice(2),
       tier:row.tier,effort:row.effort,grain:row.grain};
     for (const type of activeGroups) {
@@ -453,7 +471,7 @@ export function dashboard(db,input = {},progress = null) {
     }
     if (wantsPerf) addPerformance(row,time,model);
     if (wantsCost && (row.reported != null || eligibleModels.has(row.model))) {
-      const values = valueRow(index,row,input.referenceAt);
+      const values = valueRow(index,row,referenceAt,costKinds);
       if (values.some(v=>v.kind==='reported')) reported++;
       if (values.some(v=>v.kind==='historical')) priced++;
       if (values.some(v=>v.kind==='reference')) reference++;
@@ -511,21 +529,21 @@ export function dashboard(db,input = {},progress = null) {
   for (const payment of payments) balance(money,'payment',payment.currency,decimal(payment.amount));
   if (progress) progress({current:seen,total:workload});
   return {
-    period, summary:finishMetric(summary), hasUnknown, groups, trends:timeline(trend), previous,
+    period, boundary, outside:finishMetric(outside), summary:finishMetric(summary), hasUnknown, groups, trends:timeline(trend), previous,
     coverage:{reported,historical:priced,reference}, money:finishBalance(money), payments:detail==='cost'?paymentExchange(db,payments):payments,
     costBuckets:finishBalance(costBuckets),
     moneyTrend:[...moneyTrend].sort(([a],[b])=>a-b).map(([at,values])=>({at,values:finishBalance(values)})),
     moneyGroups:Object.fromEntries(Object.entries(moneyGroups).map(([type,group])=>[type,
       [...group].map(([key,values])=>({key,label:labels.get(key)??String(key),values:finishBalance(values),
         ...(type==='model' && sharedModels.has(key)?{models:[...sharedModels.get(key)]}:{})}))])),
-    performance:finishPerformance(perf),
+    performance:finishPerformance(perf), byTool:Object.fromEntries([...byTool].map(([key,value])=>[key,finishPerformance(value)])),
     perfTrend:[...perfTrend].filter(([key])=>key!=null).sort(([a],[b])=>a-b).map(([at,value])=>({at,...finishPerformance(value)})),
     perfModels:[...performanceModels].sort(([a],[b])=>a.localeCompare(b))
       .map(([key,value])=>({key,label:labels.get(key),...finishPerformance(value)})),
     codexTurns,turnTPSReasons,
     modelTrend:groups.model.slice(0,Math.max(5,input.models?.length ?? 0)).map(item=>({...item,trends:timeline(modelTrend.get(item.key) ?? new Map())})),
     activity:Object.fromEntries(activity),
-    cacheBands:[...cacheBands].map(([name,value])=>({name,value})), projects:baskets.project.size,
+    cacheBands:[...cacheBands].sort(([a],[b])=>parseInt(a)-parseInt(b)).map(([name,value])=>({name,value})), projects:baskets.project.size,
     sessionCount:baskets.session.size, modelCount:baskets.model.size,
   };
 }
@@ -599,7 +617,7 @@ function timelineTime(row,at,bucket) {
 export function catalogs(db) {
   const en=englishUI(db);
   const models = db.prepare(`SELECT provider,model,group_concat(harness) AS sources FROM (
-      SELECT DISTINCT provider,model,harness FROM usage WHERE basis<>'covered_initial_baseline'
+      SELECT DISTINCT provider,model,harness FROM usage WHERE basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')
       UNION SELECT provider,model,'codex' FROM codex_turns
     ) GROUP BY provider,model ORDER BY provider,model LIMIT 1500`).all()
     .map(({provider,model,sources})=>{
@@ -609,9 +627,9 @@ export function catalogs(db) {
   const projects = db.prepare('SELECT id,alias FROM projects ORDER BY alias LIMIT 1500').all()
     .map(row=>({...row,alias:projectLabel(row.id,row.alias,en)}));
   const health=db.prepare(`SELECT harness,
-    sum(basis<>'covered_initial_baseline') AS records,
-    sum(basis='covered_initial_baseline') AS duplicates,
-    sum(at IS NULL AND basis<>'covered_initial_baseline') AS undated,
+    sum(basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')) AS records,
+    sum(basis IN ('covered_initial_baseline','covered_snapshot','inherited_seed')) AS duplicates,
+    sum(at IS NULL AND basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')) AS undated,
     count(reported) AS reported
     FROM usage GROUP BY harness ORDER BY harness`).all();
   const hasHistorical=!!db.prepare("SELECT 1 FROM rates WHERE kind='historical' LIMIT 1").get();
@@ -628,7 +646,7 @@ export function exportUsage(db,input,path,format = 'json',progress = () => {}) {
   const meta = { schema:'ai-usage-monitor-export-v2', generated:new Date().toISOString(), period, filters:filterData(input),
     conventions:'UTC epoch ms, end exclusive. Tokens are exact decimal strings. Input and output include their proven subsets. Null is unknown or unavailable.' };
   const fd = openSync(path,'wx');
-  const columns = ('id harness source file session project at start time_basis grain status provider model tier effort schema version basis input output cache_read cache_write reasoning source_total total fields duration ttft generation_ms reported currency write_mode loc historical reference').split(' ');
+  const columns = ('id harness source file session project at start time_basis grain status provider model tier effort schema version basis input output cache_read cache_write reasoning source_total total fields duration ttft generation_ms reported currency write_mode loc historical reference partial').split(' ');
   const csv = val => {
     const s = typeof val === 'object' && val != null ? json(val) : String(val ?? '');
     const safe = typeof val === 'string' && /^[\s]*[=+\-@\t\r\n]/.test(s) ? "'"+s : s;

@@ -857,3 +857,32 @@ OpenCode 从助手消息创建计至流式输出完成，排除之后的工具�
 轮次耗时排行|Slowest turns
 请求耗时排行|Slowest requests
 已由请求明细覆盖的累计基线|Baselines already covered by requests
+模型估值币种|Model valuation currency
+保持付款周期，选择一个数据源和订阅包含的模型，清除其他筛选。缺汇率、零付款或无美元参考价时不计算。|Keep the billing period, select one tool and the models covered by the plan, and clear other filters. A positive payment, exchange rate and USD reference value are required.
+仅比较所选模型的已估价用量与本笔整期付款。请排除额外付费或其他订阅的用量。倍率不代表实际节省。|Compares priced usage for selected models with this full payment. Exclude other plans and separately billed usage. This ratio does not measure savings.
+此口径有其他币种的记录，请切换币种。|Values are available in another currency.
+对比等值|Compare value
+留空采用当前有效的参考费率。不同币种分别显示。|Leave blank for current reference rates. Currencies are shown separately.
+分项不完整 · 非缓存输入|Partial data · Uncached input
+· 可见输出|· Visible output
+未分配至趋势图 ·|Outside the trend ·
+条 ·|records ·
+Token · 无日期、缺少起点或跨越统计区间|tokens · Undated, missing start, or spanning multiple intervals
+显示全部版本 ·|Show all versions ·
+当前生效|Active
+待生效|Upcoming
+消息用量分项不完整|Incomplete message usage
+较昨日同时段|vs. same time yesterday
+缺少模型或接入渠道|Missing model or provider
+首次累计不能按请求估价|An initial balance cannot be priced per request
+参考日期没有有效费率|No active rate on this date
+DeepSeek 峰谷日历未覆盖该年份|DeepSeek peak calendar unavailable for this year
+缺少计价分项|Missing billing components
+累计用量缺少单次上下文长度|No per-request context length in cumulative usage
+请核对停用规则与适用范围|Check disabled rates and their scope
+请核对上下文、档位与缓存写入规则|Check context, tier and cache write rules
+条累计记录跨越日期边界，未计入当前范围|cumulative intervals cross the selected dates and are excluded
+性能摘要来源|Performance summary source
+首位模型占比|Leading model share
+相同日历跨度|Matching calendar span
+选择项目可设置本地别名|Select a project to set a local alias

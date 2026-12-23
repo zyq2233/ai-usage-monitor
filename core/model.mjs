@@ -91,6 +91,7 @@ export function normalize(record) {
     tokens.reasoning = null;
     fields.reasoning = 'invalid';
   }
+  if(record.partial) fields.partial=record.partial;
   const total = sumFields(tokens.input, tokens.output);
   fields.total = total == null ? 'unknown' : 'derived';
   const reported = decimal(record.reportedAmount);
@@ -98,6 +99,6 @@ export function normalize(record) {
     ...record, model: identifier(record.model), provider: identifier(record.provider),
     tier: identifier(record.tier), effort: identifier(record.effort), tokens, fields, total,
     reportedAmount: reported ? decimalText(reported) : null,
-    currency: /^[A-Z]{3}$/.test(record.currency ?? '') ? record.currency : null,
+    currency: reported && /^[A-Z]{3}$/.test(record.currency ?? '') ? record.currency : null,
   };
 }

@@ -4,18 +4,28 @@ import { columns } from './probe.mjs';
 
 function parseTokens(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const fresh = count(raw.input), cacheRead = count(raw.cache?.read), cacheWrite = count(raw.cache?.write);
-  const visible = count(raw.output), reasoning = count(raw.reasoning), sourceTotal = count(raw.total);
-  const input = sumFields(fresh, cacheRead, cacheWrite);
-  const output = sumFields(visible, reasoning);
-  return { input, output, cacheRead, cacheWrite, reasoning, sourceTotal };
+  const fresh=count(raw.input), visible=count(raw.output), sourceTotal=count(raw.total);
+  let cacheRead=count(raw.cache?.read), cacheWrite=count(raw.cache?.write), reasoning=count(raw.reasoning);
+  const known=sumFields(fresh,visible,cacheRead??0n,cacheWrite??0n,reasoning??0n);
+  const inferred={};
+  if(known!=null && sourceTotal===known) {
+    if(raw.cache?.read==null) {cacheRead=0n; inferred.cacheRead='derived';}
+    if(raw.cache?.write==null) {cacheWrite=0n; inferred.cacheWrite='derived';}
+    if(raw.reasoning==null) {reasoning=0n; inferred.reasoning='derived';}
+  }
+  let input=sumFields(fresh,cacheRead,cacheWrite), output=sumFields(visible,reasoning);
+  if(known!=null && sourceTotal!=null && sourceTotal>=known) {
+    if(input==null && output!=null) input=sourceTotal-output;
+    if(output==null && input!=null) output=sourceTotal-input;
+  }
+  return { input,output,cacheRead,cacheWrite,reasoning,sourceTotal,fresh,visible,inferred };
 }
 
 function makeRecord(value, owner, schema, loc) {
   const id = fingerprint(value.id), session = fingerprint(value.sessionID);
   const tokens = parseTokens(value.tokens);
   if (!id || !session || !tokens) return null;
-  if (!Object.values(tokens).some(value => value != null && value > 0n) && !(Number(value.cost) > 0)) return null;
+  if (!Object.values(tokens).some(value => typeof value==='bigint' && value > 0n) && !(Number(value.cost) > 0)) return null;
   const start = epochTime(value.time?.created);
   const finish = epochTime(value.time?.completed);
   // In v2 a streamed assistant step ends before any tools settle. completed
@@ -40,7 +50,8 @@ function makeRecord(value, owner, schema, loc) {
     status:interrupted ? 'interrupted' : failed ? 'failed' : finish != null || value.status === 'completed' ? 'success' : 'unknown',
     schema, basis:request?'streamed_message':'message_usage', tokens, writeMode:'exclusive',
     reportedAmount:value.cost, currency:value.cost == null ? null : 'USD',
-    fieldStates:{input:'derived',output:'derived'},
+    fieldStates:{input:'derived',output:'derived',...tokens.inferred},
+    partial:tokens.input==null||tokens.output==null ? {fresh:tokens.fresh,visible:tokens.visible} : null,
   };
 }
 
@@ -153,7 +164,7 @@ export function openCodeReader(db) {
           write.skip?.('inherited_message'); continue;
         }
         const tokens = parse(row.tokens);
-        const cost = row.cost == null ? null : row.cost.replace(/^"|"$/g,'');
+        const cost = row.cost == null || row.cost==='null' ? null : row.cost.replace(/^"|"$/g,'');
         const record = makeRecord({
           id:row.id, sessionID:row.session_id, type:row.kind, status:row.status, tokens,
           modelID:row.model_id ?? row.model_nested ?? row.model, providerID:row.provider_nested ?? row.provider,

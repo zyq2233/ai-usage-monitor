@@ -178,9 +178,8 @@ try {
       await metric.getByText(/有效样本 · \d{4}-\d{2}-\d{2}/).waitFor();
       await metric.click();
       await window.getByRole('heading',{name:'Codex 轮次输出 TPS趋势',exact:true}).waitFor();
-      await window.getByRole('row').filter({hasText:'请求 TTFT'}).first().click();
-      await window.getByRole('heading',{name:'请求 TTFT趋势',exact:true}).waitFor();
-      await window.getByText('缺少同一请求的发起时间与首 Token 时间，或来源没有记录请求级 TTFT。').first().waitFor();
+      assert.equal(await window.locator('.request-performance').count(),0);
+      assert.equal(await window.getByRole('heading',{name:'轮次耗时排行'}).count(),0);
       safeCheck('Codex historical TPS reports real values, effective samples and dates, preserves Token metrics and is idempotent');
       safeCheck('TTFT and distributions');
       const harness=window.getByRole('combobox',{name:'数据源',exact:true});
@@ -191,7 +190,11 @@ try {
         await harness.selectOption(id);
         if(id==='antigravity'){
           assert.match(await models.innerText(),/demo-gemini-flash/);
-          await models.selectOption({index:1});
+          await models.selectOption(JSON.stringify(['demo-provider','demo-gemini-flash']));
+          await window.locator('.perf-head').getByRole('heading',{name:/Antigravity/}).waitFor();
+          await window.locator('main[aria-busy=false]').waitFor();
+          await window.locator('.request-performance').getByRole('row').filter({hasText:'请求 TTFT'}).first().click();
+          await window.getByRole('heading',{name:'请求 TTFT趋势',exact:true}).waitFor();
         }else assert.equal(await models.inputValue(),'');
         await window.locator('main[aria-busy=false]').waitFor();
         await window.locator('.perf-head').getByRole('heading',{name:/请求级性能|轮次性能/}).waitFor();
@@ -312,8 +315,11 @@ try {
       await window.getByRole('button',{name:'参考价格',exact:true}).click();
       const row=window.locator('table tbody tr').filter({hasText:'gpt-6.2-sol'}).filter({hasText:'≤272,000'}).first();
       await row.click();
+      await window.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
+      await window.locator('summary').filter({hasText:'API 参考与预算计算器'}).click();
       await window.getByRole('button',{name:'计算费用'}).click();
       await window.getByText(/USD 0\./).first().waitFor();
+      await row.click();
       await window.getByRole('button',{name:'保存版本'}).click();
       await window.getByRole('status').filter({hasText:'已完成'}).waitFor();
       const close=window.getByRole('button',{name:'关闭提示'});

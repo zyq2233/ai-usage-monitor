@@ -43,6 +43,15 @@ export function bucketer(input, zone) {
   if (!GRANULARITIES.includes(granularity) || (custom && !units.includes(unit)) ||
       !Number.isInteger(amount) || amount < 1 || amount > 10080) throw new Error('invalid_granularity');
   const fixed = unit === 'minute' ? 60000*amount : unit === 'hour' ? 3600000*amount : null;
+  if (!custom && unit==='hour') {
+    let first=Infinity;
+    return at=>{
+      if(at==null) return null;
+      if(at>=first && at<first+3600000) return first;
+      first=zdt(at,zone).with({minute:0,second:0,millisecond:0}).epochMilliseconds;
+      return first;
+    };
+  }
   if (fixed) return at => at == null ? null : Math.floor(at/fixed)*fixed;
   let start = Infinity, end = -Infinity;
   return (at) => {
@@ -68,7 +77,10 @@ export function previousRange(current) {
   const start = zdt(current.start,current.zone).toPlainDate();
   const end = zdt(current.end,current.zone).toPlainDate();
   const prior = start.subtract({days:start.until(end).days}).toZonedDateTime(current.zone);
-  return { ...current, start:prior.epochMilliseconds, end:current.start };
+  const now=zdt(Date.now(),current.zone);
+  const cutoff=current.preset==='today' && now.startOfDay().epochMilliseconds===current.start
+    ? now.subtract({days:1}).epochMilliseconds : current.start;
+  return { ...current, start:prior.epochMilliseconds, end:cutoff };
 }
 
 // Subscription dates are stored as UTC midnight date keys, not payment instants.

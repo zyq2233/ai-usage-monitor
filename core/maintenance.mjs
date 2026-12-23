@@ -108,15 +108,35 @@ export async function reparseHistory(db,database,harness,notify=()=>{}) {
     db.prepare('ATTACH DATABASE ? AS replay').run(path);
     try {
       return transaction(db,()=>{
-        const proven = db.prepare(`SELECT count(*) AS n FROM main.usage u JOIN replay.usage r ON u.id=r.id
-          WHERE u.harness=r.harness AND u.session=r.session AND u.source IN (SELECT id FROM replay.sources)`).get().n;
-        const count = db.prepare('SELECT count(*) AS n FROM main.usage WHERE source IN (SELECT id FROM replay.sources)').get().n;
-        const retained = count-proven;
-        const fields = ['at','start','time_basis','grain','status','provider','model','tier','effort','schema','version','basis','input',
-          'output','cache_read','cache_write','reasoning','source_total','total','fields','duration','ttft','generation_ms','reported','currency','write_mode'];
-        db.exec(`UPDATE main.usage AS u SET ${fields.map(key=>key+'=r.'+key).join(',')}
-          FROM replay.usage r WHERE u.id=r.id AND u.harness=r.harness AND u.session=r.session
-          AND u.basis<>'covered_initial_baseline' AND u.source IN (SELECT id FROM replay.sources)`);
+        // Accept one-to-one matches only. A replay can have a different primary
+        // ID when a mirrored step or response arrived in the opposite order.
+        db.exec(`CREATE TEMP TABLE replay_match AS
+          WITH candidates AS (
+            SELECT id AS original,id AS fresh FROM main.usage
+            UNION SELECT a.usage_id,b.usage_id FROM main.usage_identities a JOIN replay.usage_identities b USING(alias)
+            UNION SELECT usage_id,alias FROM main.usage_identities
+            UNION SELECT alias,usage_id FROM replay.usage_identities
+          ), valid AS (
+            SELECT c.*,count(*) OVER(PARTITION BY original) AS old_count,count(*) OVER(PARTITION BY fresh) AS new_count
+            FROM candidates c JOIN main.usage u ON u.id=c.original JOIN replay.usage r ON r.id=c.fresh
+            WHERE u.harness=r.harness AND u.session=r.session AND u.source=r.source
+              AND u.basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')
+              AND r.basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')
+              AND (u.total IS NULL OR r.total IS NOT NULL)
+              AND (u.at IS NULL OR r.at IS NOT NULL)
+              AND (u.id=r.id OR (u.total IS r.total AND u.input IS r.input AND u.output IS r.output))
+          ) SELECT original,fresh FROM valid WHERE old_count=1 AND new_count=1`);
+        const proven=db.prepare('SELECT count(*) AS n FROM replay_match').get().n;
+        const count=db.prepare(`SELECT count(*) AS n FROM main.usage WHERE source IN (SELECT id FROM replay.sources)
+          AND basis NOT IN ('covered_initial_baseline','covered_snapshot','inherited_seed')`).get().n;
+        const retained=count-proven;
+        const fields=['at','start','time_basis','grain','status','schema','basis','input','output','cache_read','cache_write',
+          'reasoning','source_total','total','fields','loc'];
+        const optional=['provider','model','tier','effort','version','duration','ttft','generation_ms','reported','currency','write_mode'];
+        const set=[...fields.map(k=>k+'=r.'+k),...optional.map(k=>k+'=coalesce(r.'+k+',u.'+k+')')];
+        db.exec(`UPDATE main.usage AS u SET ${set.join(',')}
+          FROM replay_match m JOIN replay.usage r ON m.fresh=r.id WHERE u.id=m.original;
+          DROP TABLE replay_match`);
         const result = {proven,retained,sourceErrors:report.errors,updatedAt:Date.now()};
         putSetting(db,'lastReparse',result);
         return result;

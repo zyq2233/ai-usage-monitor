@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useRef, useEffect, useState, type FormEvent } from 'react'
 import { Download, FolderOpen, Play, Plus, RefreshCw, Save, Square, Upload } from 'lucide-react'
 import { DataTable, GroupLabel, Panel } from './components'
 import { exact, invoke, moneyLabel, timeLabel, zh, errorText, type Config, type Filter, type Preferences, type Rate, type RatePreview, type OfficialPricePreview,
@@ -36,6 +36,8 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
       error=>{if(active)setError(errorText(error))})
     return ()=>{active=false}
   },[revision])
+  const drawer=useRef<HTMLDialogElement>(null)
+  const [history,setHistory]=useState(false)
   const rules=saved??[]
   const versions=rules.filter(row=>row.model===editing.model&&row.provider===editing.provider&&row.kind===editing.kind)
   const providers=[...new Set(rules.map(row=>row.provider))]
@@ -54,18 +56,28 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
     tableRows.push({...makeRate(kind),provider:provider??'',model:modelId??'',start:''})
   }
   const namesFor=(r:Rate)=>aliases.get(JSON.stringify([r.provider,r.model]))?.join(' · ')
-  const filtered=tableRows.filter(row=>(!provider||row.provider===provider)&&
+  const scopes=new Set<string>()
+  const current=new Set(tableRows.filter(r=>r.id && Date.parse(r.start)<=Date.now() && (!r.end||Date.now()<Date.parse(r.end)))
+    .sort((a,b)=>Date.parse(b.start)-Date.parse(a.start)||(b.created??0)-(a.created??0))
+    .filter(r=>{
+      const key=JSON.stringify([r.model,r.provider,r.tier,r.currency,r.contextMin,r.contextMax,r.cacheCondition,r.writeMode])
+      if(scopes.has(key))return false
+      scopes.add(key)
+      return true
+    }))
+  const filtered=tableRows.filter(row=>(history||!row.id||current.has(row))&&(!provider||row.provider===provider)&&
     [row.model,row.provider,namesFor(row)].join(' ').toLowerCase().includes(search.toLowerCase()))
   const field=(name:keyof Rate,value:string|boolean|null|number)=>setEditing(prior=>({...prior,[name]:value}))
   const updateKind=(value:Rate['kind'])=>{setKind(value);setEditing(makeRate(value))}
   const edit=(row:Rate)=>{
+    drawer.current?.showModal()
     setEditing(row.start ? {...row} : {...makeRate(kind),model:row.model,provider:row.provider})
     setSelection(row.id??'')
     setCalculated(null)
   }
   const save=(event:FormEvent)=>{
     event.preventDefault()
-    void action('priceSave',{rules:[editing]})
+    void action('priceSave',{rules:[editing]}).then(result=>{if(result!==undefined)drawer.current?.close()})
   }
   const calc=(event:FormEvent<HTMLFormElement>)=>{
     event.preventDefault()
@@ -141,8 +153,8 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
           {key:'write',label:'缓存写价',cell:v=>[v.old?.cacheWrite,v.r.cacheWrite].filter(Boolean).join(' → ')||'—'},
           {key:'output',label:'输出价',cell:v=>[v.old?.output,v.r.output].filter(Boolean).join(' → ')||'—'}]}/>
     </Panel>}
-    <div className="grid wide-left">
-      <Panel title="模型费率列表" className="rate-list" actions={<span className="muted">{filtered.length} 条</span>}>
+    <div>
+      <Panel title="模型费率列表" className="rate-list" actions={<label><input type="checkbox" checked={history} onChange={e=>setHistory(e.target.checked)}/> 显示全部版本 · {filtered.length} 条</label>}>
         <div className="panel-body muted">{kind==='reference'?'Gemini 支持检查标准文本价格。DeepSeek 同款模型共用参考价，按请求时间自动选择峰谷。':'在这里录入当时适用的单价和生效日期。历史估算仅匹配原服务商与模型，不会自动套用当前参考价。'}</div>
         <DataTable rows={filtered} columns={[
           {key:'model',label:'服务商 / 模型',cell:r=><div title={namesFor(r)}><GroupLabel text={(r.model||'未知模型')+' · '+(r.provider||'未知')}/>
@@ -151,11 +163,12 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
           {key:'cr',label:'缓存读',numeric:true,cell:r=>r.cacheRead??'—'},{key:'cw',label:'缓存写',numeric:true,cell:r=>r.cacheWrite??'—'},
           {key:'output',label:'输出',numeric:true,cell:r=>r.output??'—'},{key:'context',label:'输入上下文',cell:r=>r.id?contextLabel(r):'—'},
           {key:'currency',label:'币种',cell:r=>r.id?r.currency:'—'},
-          {key:'status',label:'版本',cell:r=>!r.id?'未定价':r.disabled?'已停用':r.kind==='reference'?'参考':'历史'}]}
+          {key:'status',label:'版本',cell:r=>!r.id?'未定价':r.disabled?'已停用':current.has(r)?'当前生效':Date.parse(r.start)>Date.now()?'待生效':'历史'}]}
           onPick={edit} rowKey={(r,i)=>r.id??r.model+i} selected={editing.id}
           empty={saved?'没有匹配的费率或已记录模型':'正在读取费率…'}/>
       </Panel>
-      <Panel title="费率编辑" className="rate-editor">
+      <dialog className="drawer" ref={drawer}>
+      <Panel title="费率编辑" className="rate-editor" actions={<button onClick={()=>drawer.current?.close()}>关闭</button>}>
         <form className="form-grid panel-body" onSubmit={save}>
           {rateInput('完整模型 ID','model',true)}{rateInput('服务商','provider',true)}
           {rateInput('生效日期或含时区时间','start',true)}{rateInput('截止日期或含时区时间','end')}
@@ -172,10 +185,10 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
           <label className="check-line"><input type="checkbox" checked={editing.disabled??false} onChange={e=>field('disabled',e.target.checked)}/>停用此费率</label>
           <button className="primary" type="submit"><Save size={15}/>保存版本</button>
         </form>
-      </Panel>
+      </Panel></dialog>
     </div>
     <div className="grid wide-left">
-      <Panel title="API 参考与预算计算器">
+      <details><summary>API 参考与预算计算器</summary><Panel title="API 参考与预算计算器">
         <form className="panel-body calculator" onSubmit={calc} onChange={()=>setCalculated(null)}>
           <label>适用费率版本<select name="id" required value={selection} onChange={e=>setSelection(e.target.value)}>
             <option value="">选择本地费率</option>{rules.filter(r=>!r.disabled&&r.id).map(r=><option value={r.id} key={r.id}>
@@ -190,7 +203,7 @@ export function RatesPage({info,action,revision}:{info:Config;action:Action;revi
         </form>
         <div className="price-result"><span>单次组合估值<strong>{moneyLabel(calculated??undefined)}</strong></span>
           <span>按相同组合可用预算<strong>{calculated?.packages==null?'—':`${exact(calculated.packages)} 组 / ${exact(calculated.budgetTokens)} Token`}</strong></span></div>
-      </Panel>
+      </Panel></details>
       <Panel title="费率版本记录">
         <DataTable rows={versions} columns={[
           {key:'start',label:'生效日期',cell:r=>localDay(r.start,info.preferences.zone)},
@@ -217,6 +230,7 @@ const skips:Record<string,string>={
   invalid_dsh_event:'事件格式无效',unsupported_dsh_header:'会话版本不支持',missing_dsh_sequence:'结算序号缺失',
   missing_generation_usage:'生成记录缺少计数',invalid_antigravity_proto:'Protobuf 无法解析',
   identity_missing_for_possible_step_mirror:'可能为镜像且缺少身份',invalid_json_line:'JSONL 行无效',
+  partial_message_usage:'消息用量分项不完整',
   initial_baseline_unallocated:'首次累计量中的历史部分无法归入具体时段',
   paired_response_counter_scope_differs:'响应和快照统计范围不同，已按响应计入',
   lineage_requires_owner_marker:'分叉缺少边界，需按归属标记区分历史',
@@ -255,6 +269,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
   const [source,setSource]=useState('codex')
   const [root,setRoot]=useState('')
   const [zone,setZone]=useState(info.preferences.zone)
+  useEffect(()=>setZone(info.preferences.zone),[info.preferences.zone])
   const [scans,setScans]=useState<{id:number;state:string;started:number;finished:number;detail:Progress}[]>([])
   const [issues,setIssues]=useState<{code:string;n:number;last:number}[]>([])
   const [diagnostic,setDiagnostic]=useState<Record<string,unknown>|null>(null)
@@ -344,7 +359,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
             }},
           ]}/>
         </Panel>
-        <Panel title="历史数据完整性">
+        <details><summary>历史数据完整性</summary><Panel title="历史数据完整性">
           <DataTable rows={info.catalogs.health} rowKey={r=>r.harness} columns={[
             {key:'source',label:'来源',cell:r=>info.harnesses[r.harness]},
             {key:'records',label:'计入统计',numeric:true,cell:r=>exact(r.records)},
@@ -353,7 +368,7 @@ export function SettingsPage({info,action,revision,progress,filter}:{info:Config
             {key:'reported',label:'日志含金额',numeric:true,cell:r=>exact(r.reported)},
           ]}/>
           <div className="panel-body muted">缺少日期的记录只计入全部历史。已确认重复的累计行保留在账本中，不再相加。</div>
-        </Panel>
+        </Panel></details>
         <Panel title="扫描与刷新" actions={active?
           <button onClick={()=>void action('cancelScan')} disabled={progress.type==='cancel'}><Square size={14}/>取消扫描</button>:
           <button onClick={scan} className="primary"><Play size={16}/>{scanned?.state==='cancelled'?'继续扫描':'立即扫描'}</button>}>

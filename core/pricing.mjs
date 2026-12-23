@@ -227,7 +227,9 @@ for (const {model} of bundledGeminiRates) {
   addEquivalents('google',model,[...names,...variants]);
 }
 
+const openAIModels=new Set(bundledOpenAIRates.map(row=>row.model));
 export function referenceIdentity(provider,model) {
+  if(provider==='custom' && openAIModels.has(model)) return {provider:'openai',model};
   // Numeric enums are only meaningful inside the matching provider namespace.
   if (model==='model-code:1532' && (provider==='provider-code:24' || provider==='google'))
     return equivalents.get('gemini-4-neon');
@@ -300,13 +302,39 @@ function displayEstimate({rateId,amount,currency,breakdown,savings}) {
     savings:savings ? decimalText(savings) : null};
 }
 
-function estimateAmounts(index,row,kind,selection) {
+// Cache parsed lookup paths per immutable price index, never across rate changes.
+const lookups=new WeakMap();
+function rulesFor(index,kind,provider,model) {
+  let map=lookups.get(index);
+  if(!map) { map=new Map(); lookups.set(index,map); }
+  const key=kind+'\0'+provider+'\0'+model;
+  if(!map.has(key)) map.set(key,index.get(json([kind,provider,model])));
+  return map.get(key);
+}
+
+export function referenceGap(index,row,selection) {
+  if(!row.provider||!row.model) return 'identity';
+  if(row.grain==='session_total') return 'baseline';
+  const provider=row.provider.toLowerCase(), target=referenceIdentity(provider,row.model);
+  const exact=rulesFor(index,'reference',provider,row.model)??[];
+  const shared=rulesFor(index,'reference',target.provider,target.model)??[];
+  const date=selection??Date.now();
+  const active=[...exact,...shared].filter(r=>date>=r.since && (r.until==null||date<r.until));
+  if(!active.length) return 'no_rate';
+  if(target.provider==='deepseek-official' && row.at!=null && !deepSeekTier(row.at)) return 'calendar';
+  if(row.input==null||row.output==null||row.cache_read==null) return 'counters';
+  if(row.grain!=='request' && active.every(r=>r.min!=null||r.max!=null)) return 'context';
+  if(active.some(r=>r.disabled)) return 'check_disabled';
+  return 'scope';
+}
+
+export function estimateAmounts(index,row,kind,selection) {
   if (!row.provider || !row.model || row.grain === 'session_total' || (kind === 'historical' && row.at == null)) return [];
   const provider=row.provider.toLowerCase();
-  const exact=index.get(json([kind,provider,row.model]));
+  const exact=rulesFor(index,kind,provider,row.model);
   const target=kind==='reference' ? referenceIdentity(provider,row.model) : null;
   const shared=target && (target.model!==row.model || target.provider!==provider)
-    ? index.get(json([kind,target.provider,target.model])) : null;
+    ? rulesFor(index,kind,target.provider,target.model) : null;
   if (!exact && !shared) return [];
   const at = kind === 'historical' ? Number(row.at) : selection ?? Date.now();
   // Select the rate version at the reference date, but the peak window at

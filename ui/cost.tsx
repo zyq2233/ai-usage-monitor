@@ -49,7 +49,9 @@ function CurrencyField({codes,input,onInput}:{codes:string[];input:string;onInpu
 export function CostPage({data,filter,action,go,change,info}:PageProps) {
   const online=info.preferences.allowNetwork
   const [kind,setKind]=useState<'reference'|'historical'|'reported'>('reference')
-  const currency='USD'
+  const [currency,setCurrency]=useState('USD')
+  const [compareId,setCompareId]=useState('')
+  const payment=data.payments.find(p=>p.id===compareId)
   const [paymentCurrency,setPaymentCurrency]=useState('')
   const [subscription,setSubscription]=useState('')
   const [group,setGroup]=useState<'harness'|'model'|'project'>('model')
@@ -97,6 +99,13 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
   const known=(key:string)=>found.find(row=>row.kind===key&&row.currency===currency)?.records??0
   const historyStatus=info.catalogs.hasHistorical?'无匹配费率':'未配置'
   const buckets=data.costBuckets.filter(row=>row.kind.startsWith(kind+'/')&&row.currency===currency)
+  const periodMatches=payment && filter.preset==='custom' && filter.from===day(payment.start) && filter.to===day(payment.end-1)
+  const canCompare=periodMatches && filter.harness && filter.models?.length && filter.models.every(key=>
+    info.catalogs.models.some(model=>model.key===key&&model.harnesses.includes(filter.harness!))) && !filter.project && !filter.session && !filter.unpriced &&
+    !filter.id && !filter.grain && !filter.status && !filter.cache && !filter.search && !filter.tier && !filter.effort && filter.bucketAt==null
+  const referenceUSD=found.find(m=>m.kind==='reference' && m.currency==='USD')
+  const ratio=canCompare && payment?.usdCents && Number(payment.usdCents)>0 && referenceUSD ?
+    Number(referenceUSD.amount)*100/Number(payment.usdCents):null
   const submit=async(event:FormEvent<HTMLFormElement>)=>{
     event.preventDefault()
     const payment=Object.fromEntries(new FormData(event.currentTarget))
@@ -113,11 +122,13 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
     setSaving(false)
     if(saved)setEditing(null)
   }
-  const day=(when:number)=>new Date(when).toISOString().slice(0,10)
+  function day(when:number){return new Date(when).toISOString().slice(0,10)}
   return <>
     <div className="sub-tabs">{(['reference','historical','reported'] as const).map(key=><button key={key}
       className={kind===key?'active':''} onClick={()=>setKind(key)}>{zh(key)}</button>)}
-      <span className="muted">模型成本按 USD 显示</span>
+      <select aria-label="模型估值币种" value={currency} onChange={e=>setCurrency(e.target.value)}>
+        {[...new Set(['USD',currency,...found.map(r=>r.currency)])].map(c=><option key={c}>{c}</option>)}
+      </select>
     </div>
     <Cards cards={[
       {label:'参考 API 等价值',value:shortMoney(estimate('reference')),fullValue:moneyLabel(estimate('reference')),note:`${known('reference')} 条记录 · 标准档参考`},
@@ -127,7 +138,22 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
         note:included.length+' 笔已计入 · '+excluded+' 笔缺汇率'},
       {label:'当前费用覆盖',value:data.summary.records?percent(100*covered/data.summary.records):'—',note:`${data.summary.records-covered} 条缺少适用费用`},
     ]}/>
+    {payment&&<Panel title={payment.label+' · '+day(payment.start)+' — '+day(payment.end-1)} actions={<button onClick={()=>setCompareId('')}>关闭</button>}>
+      <div className="panel-body">
+        {ratio!=null&&referenceUSD?<><strong>{ratio.toFixed(2)}×</strong> · {moneyLabel(referenceUSD)} / {usdCents(BigInt(payment.usdCents!))} · {percent(100*referenceUSD.records/data.summary.records)} · {referenceUSD.records} / {data.summary.records}</>:
+          <p>保持付款周期，选择一个数据源和订阅包含的模型，清除其他筛选。缺汇率、零付款或无美元参考价时不计算。</p>}
+        {filter.harness&&<div className="chips">{info.catalogs.models.filter(m=>m.harnesses.includes(filter.harness!)).map(m=>{
+          const selected=filter.models??[]
+          return <label key={m.key} className={selected.includes(m.key)?'chosen':''}>
+            <input type="checkbox" checked={selected.includes(m.key)} disabled={selected.length>=30&&!selected.includes(m.key)}
+              onChange={e=>change({models:e.target.checked?[...selected,m.key]:selected.filter(k=>k!==m.key)})}/>{m.label}
+          </label>
+        })}</div>}
+        <p className="muted">仅比较所选模型的已估价用量与本笔整期付款。请排除额外付费或其他订阅的用量。倍率不代表实际节省。</p>
+      </div>
+    </Panel>}
     <div className="payment-caption">
+      {!covered&&found.some(r=>r.kind===kind)&&<span>此口径有其他币种的记录，请切换币种。</span>}
       {kind==='reference'?'按所选参考价折算 API 等值。订阅付款单独列出，不计入估值。':
         kind==='historical'?'按请求时间匹配服务商、模型和有效期。请在「模型定价 → 历史费率」录入当时的单价。':
         '仅汇总原始日志的费用字段。金额为零也计入覆盖，缺失时不使用估值代替。'}
@@ -135,7 +161,7 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
     </div>
     {(covered>0||kind==='reference')&&<div className="grid wide-left">
       <Panel title={zh(kind)+'趋势'} actions={<button onClick={()=>void action('export',{format:'json',filter})}><Download size={14}/>导出估值明细</button>}>
-        <TimePlot rows={data.moneyTrend} filter={filter} series={[{name:currency,values:data.moneyTrend.map(r=>amounts(r.values)),kind:'bar'}]}
+        <TimePlot unit={' '+currency} rows={data.moneyTrend} filter={filter} series={[{name:currency,values:data.moneyTrend.map(r=>amounts(r.values)),kind:'bar'}]}
           height={220} zoom empty="所选币种和口径暂无适用费用"/>
       </Panel>
       <Panel title="费用结构"><Donut entries={buckets.length?buckets.map(r=>({name:r.kind.endsWith('/input')?'非缓存输入':zh(r.kind.split('/')[1]),value:r.amount})):
@@ -181,6 +207,9 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
         {key:'fx',label:'汇率更新时间',cell:r=>r.currency==='USD'?'原币 USD':r.exchangeDate?
           <span title={timeLabel(r.exchangeFetched,filter.zone,true)}>{r.exchangeDate} · {timeLabel(r.exchangeFetched,filter.zone)}</span>:'暂无可用汇率'},
         {key:'actions',label:'操作',cell:r=><span className="inline-form">
+          <button onClick={()=>{setCompareId(r.id);setKind('reference');setCurrency('USD')
+            change({preset:'custom',from:day(r.start),to:day(r.end-1),granularity:'day',bucketAt:undefined,unpriced:undefined,project:undefined,session:undefined})
+            document.querySelector('main')?.scrollTo(0,0)}}>对比等值</button>
           <button onClick={()=>beginEdit(r)} aria-label={'编辑 '+r.label}>编辑</button>
           <button onClick={()=>{setEditing(null);setDeleting(r)}} aria-label={'删除 '+r.label}>删除</button></span>}]} rowKey={r=>r.id}/>
     </Panel>
@@ -195,7 +224,7 @@ export function CostPage({data,filter,action,go,change,info}:PageProps) {
       <div className="panel-body inline-form">
         <label>参考价快照日期 <input type="date" aria-label="参考价快照日期" value={filter.referenceAt?new Date(filter.referenceAt).toISOString().slice(0,10):''}
           onChange={e=>change({referenceAt:e.target.value?Date.parse(e.target.value+'T23:59:59Z'):undefined})}/></label>
-        <span className="muted">留空采用当前有效的美元参考费率。订阅支付保留原币。</span>
+        <span className="muted">留空采用当前有效的参考费率。不同币种分别显示。</span>
         {openButton('查看用量与费率依据',()=>go('records'))}
         {openButton('查看未覆盖记录',()=>go('records',{unpriced:kind,currency}))}
       </div>

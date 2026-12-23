@@ -19,14 +19,14 @@ export type Trend = Metric & {at:number}
 export type Group = Metric & {key:string;label:string;parent?:string;relation?:string;children?:string[];project?:string;last?:number}
 export type Groups = Record<'harness'|'provider'|'model'|'family'|'project'|'session'|'status'|'hour'|'tier'|'effort'|'grain', Group[]>
 export type Sample = {n:number; missing:number;mean:number|null;p50:number|null;p95:number|null;first:number|null;last:number|null;
-  bands:{start:number;end:number;n:number}[]}
+  bands:{start:number;end:number|null;n:number}[]}
 export type Performance = Record<'request'|'turn'|'ttft'|'codexDuration'|'turnTTFT'|'turnTPS'|'throughput',Sample>
 export type TimingBackfill = {files:number;checked:number;paired:number;timed:number;turnTTFT:number;turnTPS:number;written:number;reasons:Record<string,number>}
 export type Money = {kind:string;currency:string;amount:string;records:number}
 export type Payment = {id:string;start:number;end:number;currency:string;amount:string;label:string;
   usdCents:string|null;exchangeDate:string|null;exchangeFetched:number|null}
 export type Dashboard = {
-  period: Period; summary:Metric; groups:Groups; trends:Trend[]; hasUnknown:number; modelCount:number;sessionCount:number
+  period: Period; boundary:number; byTool:Record<string,Performance>; outside:Metric; summary:Metric; groups:Groups; trends:Trend[]; hasUnknown:number; modelCount:number;sessionCount:number
   activity:Record<string,string>; projects:number
   previous?:{period:Period;summary:Metric;trends:Trend[]}
   coverage: {historical:number;reference:number;reported:number}
@@ -44,7 +44,7 @@ export type Usage = {
   model:string|null; schema:string; version:string|null; basis:string; tier:string|null; effort:string|null
   total:string|null; input:string|null; output:string|null; cache_read:string|null; cache_write:string|null; reasoning:string|null
   source_total:string|null; reported:string|null; currency:string|null; duration:number|null; ttft:number|null
-  write_mode:string|null; generation_ms:number|null; loc:number|null; fields:Record<string,string>; historical:Estimate[]; reference:Estimate[]
+  write_mode:string|null; generation_ms:number|null; loc:number|null; referenceReason?:string;partial?:{fresh:string|null;visible:string|null}; fields:Record<string,string>; historical:Estimate[]; reference:Estimate[]
 }
 export type RecordResult = {rows:Usage[];total:number;size:number;page:number;period:Period}
 export type SessionResult = {rows:Group[];total:number;size:number;page:number}
