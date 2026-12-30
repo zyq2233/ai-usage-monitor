@@ -8,7 +8,14 @@
 
 ![AI Usage Monitor 深色总览，显示用量趋势、来源分布、模型排行和性能摘要](docs/images/overview.png)
 
-*截图使用独立账本中的合成数据。* [查看浅色界面与每周活跃时段](docs/images/activity.png)
+*两张截图均来自 Windows 版 v2.4.0，使用独立账本中的模拟数据。*
+
+<details>
+<summary>查看浅色界面与每周活跃时段</summary>
+
+![浅色用量分析，显示近 30 天的 Token 趋势、同期对比和每周活跃时段](docs/images/activity.png)
+
+</details>
 
 ## 2.4.0 更新
 
